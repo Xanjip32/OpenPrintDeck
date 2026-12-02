@@ -56,6 +56,7 @@ async function refresh() {
   const tsKey = [ts.installed, ts.state, ts.user, ts.detail, inst.state, inst.detail].join('|');
   if (tsKey !== lastTsKey) { lastTsKey = tsKey; body.replaceChildren(); renderTailscale(ts, body, inst); }
   renderPublish(st);
+  refreshMachine();
 }
 
 let lastTsKey = '';
@@ -218,6 +219,7 @@ $('save-allowed').addEventListener('click', async () => {
   msg.textContent = 'Saving…';
   try {
     await api('/api/setup/config', { allowed_users: allowed });
+    if (!$('sso-box').hidden) await api('/api/setup/machine', { tailscale_sso: $('ts-sso').checked });
     msg.className = 'msg ok';
     msg.textContent = 'Allowed accounts saved.';
   } catch (e) {
@@ -691,6 +693,148 @@ function renderTokens(tokens) {
       try { renderTokens((await api('/api/setup/tokens/delete', { name: t.name })).tokens); } catch (e) { $('tk-msg').textContent = e.message; }
     } }))));
 }
+
+
+// ---------------------------------------------------------------- this machine (server or client)
+// A server runs its own printers. A client keeps its own printers and also watches a server on the
+// tailnet, read-only: the server knows this machine by its Tailscale account, so nothing is stored
+// here. See docs/REMOTE_ACCESS.md.
+const ROLE_HELP = {
+  server: 'This machine runs its own printers. Publish it below to watch them from a phone, a laptop or a client machine.',
+  client: 'This machine keeps its own printers and also shows the server\'s printers, read-only: status, job and camera, with no control buttons.',
+};
+let machineRole = 'server';
+let machineEdited = false;
+let savedUpstreamHost = '';
+let peersLoaded = false;
+
+function currentUpstream() {
+  const picked = $('upstream-pick').value;
+  const host = (picked === '*' ? $('upstream-manual').value : picked).trim().toLowerCase();
+  const option = [...$('upstream-pick').options].find(o => o.value === host);
+  return { host, name: (option && option.dataset.name) || host.split('.')[0] };
+}
+
+function showRole(role) {
+  machineRole = role;
+  document.querySelectorAll('[data-role]').forEach(b =>
+    b.setAttribute('aria-pressed', String(b.getAttribute('data-role') === role)));
+  $('client-box').hidden = role !== 'client';
+  $('role-help').textContent = ROLE_HELP[role];
+  if (role === 'client' && !peersLoaded) loadPeers();
+}
+
+document.querySelectorAll('[data-role]').forEach(b => b.addEventListener('click', () => {
+  machineEdited = true;
+  showRole(b.getAttribute('data-role'));
+}));
+$('upstream-pick').addEventListener('change', () => {
+  machineEdited = true;
+  $('upstream-manual-field').hidden = $('upstream-pick').value !== '*';
+});
+$('upstream-manual').addEventListener('input', () => { machineEdited = true; });
+
+async function loadPeers() {
+  const select = $('upstream-pick');
+  try {
+    const { peers } = await api('/api/setup/peers');
+    peersLoaded = true;
+    const options = peers.filter(p => !p.self).map(p => {
+      const label = p.online ? `${p.name} (${p.host})` : `${p.name} (${p.host}) - offline`;
+      const option = el('option', { value: p.host, text: label });
+      option.dataset.name = p.name;
+      return option;
+    });
+    if (savedUpstreamHost && !peers.some(p => p.host === savedUpstreamHost)) {
+      options.unshift(el('option', { value: savedUpstreamHost, text: savedUpstreamHost }));
+    }
+    select.replaceChildren(...options, el('option', { value: '*', text: 'Other (type the name)' }));
+    select.value = savedUpstreamHost || (options.length ? options[0].value : '*');
+    $('upstream-manual-field').hidden = select.value !== '*';
+  } catch (e) {
+    select.replaceChildren(el('option', { value: '*', text: 'Type the name' }));
+    select.value = '*';
+    $('upstream-manual-field').hidden = false;
+  }
+}
+
+async function refreshMachine() {
+  let machine;
+  try {
+    machine = await api('/api/setup/machine');
+  } catch (e) {
+    return;
+  }
+  const server = machine.server;
+  if (machine.role !== 'client') setState('role-state', 'Server', 'ok');
+  else if (server && server.online) setState('role-state', `Client of ${server.name}`, 'ok');
+  else setState('role-state', 'Client: not connected', 'todo');
+  $('sso-box').hidden = !machine.sso_available;
+  $('sso-help').hidden = machine.sso_available;
+  if (!machine.sso_available) {
+    $('sso-help').textContent = machine.auth_mode === 'tailscale'
+      ? 'Tailscale accounts are already the way in on this dashboard, so there is no password to skip.'
+      : 'Sign in with Tailscale is not offered in the "tailscale+password" mode: the Tailscale account is '
+        + 'already the first of the two checks there, so letting it replace the password would leave one check.';
+  }
+  if (machineEdited) return;                 // never overwrite what is being edited
+  $('ts-sso').checked = !!machine.tailscale_sso;
+  savedUpstreamHost = (machine.upstream && machine.upstream.host) || '';
+  showRole(machine.role);
+  if (savedUpstreamHost && peersLoaded && [...$('upstream-pick').options].some(o => o.value === savedUpstreamHost)) {
+    $('upstream-pick').value = savedUpstreamHost;
+    $('upstream-manual-field').hidden = true;
+  }
+  if (server && !server.online && server.error) {
+    $('upstream-msg').className = 'msg bad';
+    $('upstream-msg').textContent = server.error;
+  }
+}
+
+$('upstream-test').addEventListener('click', async () => {
+  const msg = $('upstream-msg');
+  const button = $('upstream-test');
+  button.disabled = true;
+  msg.className = 'msg';
+  msg.textContent = 'Asking the server…';
+  try {
+    const r = await api('/api/setup/test-upstream', { upstream: currentUpstream() });
+    msg.className = r.ok ? 'msg ok' : 'msg bad';
+    msg.textContent = r.ok
+      ? `${r.name} answered: it sees this machine as ${r.account || 'a tailnet device'}, `
+        + `${r.printers} printer${r.printers === 1 ? '' : 's'}, OpenPrintDeck ${r.version || '?'}.`
+      : r.error;
+  } catch (e) {
+    msg.className = 'msg bad';
+    msg.textContent = e.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('role-save').addEventListener('click', async () => {
+  const msg = $('role-msg');
+  const button = $('role-save');
+  button.disabled = true;
+  msg.className = 'msg';
+  msg.textContent = 'Saving…';
+  try {
+    const body = { role: machineRole };
+    if (machineRole === 'client') body.upstream = currentUpstream();
+    await api('/api/setup/machine', body);
+    machineEdited = false;
+    msg.className = 'msg ok';
+    msg.textContent = machineRole === 'client'
+      ? 'Saved. The dashboard now shows the server\'s printers too.'
+      : 'Saved. This machine runs its own printers.';
+    refreshMachine();
+  } catch (e) {
+    msg.className = 'msg bad';
+    msg.textContent = e.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 
 $('tk-create').addEventListener('click', async () => {
   const msg = $('tk-msg');

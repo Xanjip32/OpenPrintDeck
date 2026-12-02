@@ -66,6 +66,11 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .empty-card p { margin: 4px auto; max-width: 520px; }
 .empty-card .actions { justify-content: center; }
 .muted { color: var(--muted); }
+.badge { font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 999px;
+         background: #eef2f6; color: var(--muted); white-space: nowrap; }
+.tile .top .badge { margin-left: 4px; }
+.machine-card .segmented { margin-bottom: 4px; }
+.machine-card .upstream { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
 
 .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
@@ -298,6 +303,9 @@ ul.ports { margin: 6px 0; padding-left: 18px; color: var(--muted); }
 .login-box label { display: grid; gap: 4px; margin-bottom: 12px; font-weight: 600; }
 .login-box input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
 .login-error { color: var(--bad); min-height: 1.5em; margin: 8px 0 0; }
+.login-box .block { width: 100%; justify-content: center; }
+.login-box #ts-msg { margin: 8px 0 0; }
+.login-alt { margin: 18px 0; color: var(--muted); font-size: 13px; text-align: center; }
 
 /* ---------------------------------------------------------------- adapters: temperatures, controls, details */
 .meta, .temps { padding: 2px 14px 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden;

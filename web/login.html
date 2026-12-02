@@ -11,6 +11,11 @@
 <body class="login-page">
 <main class="login-box">
   <h1><img src="/logo.svg" alt="OpenPrintDeck" width="220" height="48"></h1>
+  <div id="sso" hidden>
+    <button type="button" id="ts-login" class="primary block">Sign in with Tailscale</button>
+    <p class="msg" id="ts-msg" role="status"></p>
+    <p class="login-alt">or sign in with a user name and password</p>
+  </div>
   <form id="login-form">
     <label>User name <input id="user" name="user" autocomplete="username" required maxlength="64"></label>
     <label>Password <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
