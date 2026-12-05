@@ -2,41 +2,6 @@
 
 ## Unreleased
 
-### First run: one question instead of a page of forms
-
-- A new install now asks one thing: **is this machine a Server or a Client?** Everything else on
-  the Setup page stays hidden until that is answered, so a client is never shown a printer form
-  and a server is never shown a server picker. New config key `setup_done`; an install that
-  already has printers or a saved server is treated as set up, so upgrading shows no steps
-- **Client: the server is found, not typed.** Setup asks every online machine on the tailnet
-  whether it answers as an OpenPrintDeck server (one `/api/me` call each, in parallel) and lists
-  the ones that do, with the account each one sees this machine as. Exactly one found means one
-  click. Typing a name by hand is still there for the cases that need it
-- When nothing is found, the page says which case it is: Tailscale not installed, not signed in,
-  not connected, or connected but no machine on the tailnet runs OpenPrintDeck. It used to show
-  an empty dropdown and then refuse to save
-- **Connect Tailscale without the Tailscale app.** The desktop app is only a front end for the
-  same service and on Windows it sometimes will not open. Setup can now run `tailscale up`
-  itself and show the sign-in link, so a broken app is no longer a dead end
-- Tailscale is also looked for in the places winget, scoop and chocolatey install it, not only
-  under Program Files
-
-### The dashboard is no longer a dead end
-
-- The empty dashboard used to say "Add them in Setup on the printer PC" and link nowhere, on a
-  page that had no route to Setup at all. On the machine itself there is now a **Setup** item in
-  the navigation and a button in the empty state; the wording also says which of the three
-  situations you are in (not set up yet, a client with nothing from its server yet, or a server
-  with no printers)
-
-### Contrast and screen readers
-
-- Borders of buttons, inputs and pickable cards were between 1.30:1 and 2.29:1 against their
-  background, below the 3:1 that WCAG 1.4.11 asks for non-text contrast: a secondary button was
-  invisible as a button until hovered. New `--edge` token at 3.43:1 on white, used for every
-  control border; `--line` stays for decorative rules
-- Toasts (upload finished, upload failed) are announced: `#toasts` is a polite live region
-
 ### Sign in with Tailscale
 
 - The sign-in page can offer **Sign in with Tailscale** instead of a user name and password.
@@ -51,26 +16,30 @@
 - The same `allowed_users` list decides who may sign in this way, and every attempt is in
   `audit.log` with `method: tailscale`
 
-### Server and client machines
+### Setting it up for the first time
 
-- **Setup > This machine** has two buttons: **Server** (it runs its own printers, as before) and
-  **Client**. A client keeps its own printers *and* watches an OpenPrintDeck server on your
-  tailnet, read-only: status, job, progress and camera picture, with no control or send buttons.
-  Client mode lists your tailnet machines to pick the server from, and **Test connection** reports
-  what the server sees before you save
-- Nothing is stored on the client to prove who it is. The server publishes itself with
-  `tailscale serve`, which stamps each request with the Tailscale account of the machine that
-  sent it, and the server checks that account against its own *Allowed Tailscale accounts*. The
-  server is proved by its HTTPS certificate for `<machine>.<tailnet>.ts.net`: certificates are
-  verified, and a certificate error is reported rather than worked around
-- A client only ever sends GET requests, so it cannot start, pause, cancel or upload on the
-  server even if its account is allowed to. Control calls for a watched printer are refused here
-- When the server cannot be read, the dashboard shows the server's own reason (for example that
-  this machine's Tailscale account is not on its allowed list) instead of a bare "offline", and an
-  unreachable server is asked less often
-- New config keys `role` (`server` / `client`) and `upstream` (`host`, `name`, `poll_seconds`).
-  Switching back to Server keeps the saved address, so switching again does not mean typing it
-  again
+- A new install now gets a short **Start here** card on the Setup page: add printers, then turn on
+  remote access. It disappears once you press Finish (`setup_done`). An install that already has
+  printers is treated as set up, so upgrading shows nothing new
+- **Connect Tailscale without the Tailscale app.** The desktop app is only a front end for the
+  same service and on Windows it sometimes will not open. Setup can now run `tailscale up` itself
+  and show the sign-in link, so a broken app is no longer a dead end
+- Tailscale is also looked for in the places winget, scoop and chocolatey install it, not only
+  under Program Files
+
+### The dashboard is no longer a dead end
+
+- The empty dashboard used to say "Add them in Setup on the printer PC" and link nowhere, on a
+  page that had no route to Setup at all. On the machine itself there is now a **Setup** item in
+  the navigation and a button in the empty state, and the wording says which situation you are in
+
+### Contrast and screen readers
+
+- Borders of buttons, inputs and pickable cards were between 1.30:1 and 2.29:1 against their
+  background, below the 3:1 that WCAG 1.4.11 asks for non-text contrast: a secondary button was
+  invisible as a button until hovered. New `--edge` token at 3.43:1 on white, used for every
+  control border; `--line` stays for decorative rules
+- Toasts (upload finished, upload failed) are announced: `#toasts` is a polite live region
 
 ### Renamed to OpenPrintDeck (formerly OS_3DPMS)
 

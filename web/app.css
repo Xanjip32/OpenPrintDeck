@@ -70,25 +70,14 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .badge { font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 999px;
          background: #eef2f6; color: var(--muted); white-space: nowrap; }
 .tile .top .badge { margin-left: 4px; }
-.machine-card .segmented { margin-bottom: 4px; }
 
 /* ---------------------------------------------------------------- first run */
 .firstrun { grid-area: intro; }
 .firstrun h1 { margin: 0 0 8px; font-size: 22px; }
-.fr-lede { margin: 0 0 16px; color: var(--muted); font-weight: 600; }
-.fr-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
-.fr-choice { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; text-align: left;
-             padding: 16px; border: 1px solid var(--edge); border-radius: 12px; }
-.fr-choice:hover { border-color: var(--accent); background: var(--accent-soft); }
-.fr-choice-title { font-size: 16px; font-weight: 700; color: var(--accent); }
-.fr-choice-note { font-weight: 400; color: var(--muted); }
-.fr-found { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; }
-.fr-found label { display: flex; gap: 12px; align-items: baseline; padding: 12px;
-                  border: 1px solid var(--edge); border-radius: 8px; cursor: pointer; }
-.fr-found label:hover { border-color: var(--accent); }
-.fr-found .fr-host { color: var(--muted); font-size: 13px; }
-.fr-note { margin: 0 0 16px; color: var(--muted); }
-.machine-card .upstream { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+.fr-lede { margin: 0 0 16px; color: var(--muted); }
+.fr-steps { margin: 0; padding-left: 24px; display: flex; flex-direction: column; gap: 16px; }
+.fr-steps li::marker { font-weight: 700; color: var(--accent); }
+.fr-note { margin: 4px 0 8px; color: var(--muted); }
 
 .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }

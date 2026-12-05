@@ -56,7 +56,7 @@ async function refresh() {
   const tsKey = [ts.installed, ts.state, ts.user, ts.detail, inst.state, inst.detail].join('|');
   if (tsKey !== lastTsKey) { lastTsKey = tsKey; body.replaceChildren(); renderTailscale(ts, body, inst); }
   renderPublish(st);
-  refreshMachine();
+  refreshSetupState();
 }
 
 let lastTsKey = '';
@@ -219,7 +219,7 @@ $('save-allowed').addEventListener('click', async () => {
   msg.textContent = 'Saving…';
   try {
     await api('/api/setup/config', { allowed_users: allowed });
-    if (!$('sso-box').hidden) await api('/api/setup/machine', { tailscale_sso: $('ts-sso').checked });
+    if (!$('sso-box').hidden) await api('/api/setup/state', { tailscale_sso: $('ts-sso').checked });
     msg.className = 'msg ok';
     msg.textContent = 'Allowed accounts saved.';
   } catch (e) {
@@ -695,317 +695,64 @@ function renderTokens(tokens) {
 }
 
 
-// ---------------------------------------------------------------- this machine (server or client)
-// A server runs its own printers. A client keeps its own printers and also watches a server on the
-// tailnet, read-only: the server knows this machine by its Tailscale account, so nothing is stored
-// here. See docs/REMOTE_ACCESS.md.
-const ROLE_HELP = {
-  server: 'This machine runs its own printers. Publish it below to watch them from a phone, a laptop or a client machine.',
-  client: 'This machine keeps its own printers and also shows the server\'s printers, read-only: status, job and camera, with no control buttons.',
-};
-let machineRole = 'server';
-let machineEdited = false;
-let savedUpstreamHost = '';
-let peersLoaded = false;
+// ---------------------------------------------------------------- setup state and first run
+// A new install gets a short "Start here" card: add printers, then turn on remote access.
+// It disappears once Finish is pressed (config key setup_done).
+let setupState = {};
 
-function currentUpstream() {
-  const picked = $('upstream-pick').value;
-  const host = (picked === '*' ? $('upstream-manual').value : picked).trim().toLowerCase();
-  const option = [...$('upstream-pick').options].find(o => o.value === host);
-  return { host, name: (option && option.dataset.name) || host.split('.')[0] };
-}
-
-function showRole(role) {
-  machineRole = role;
-  document.querySelectorAll('[data-role]').forEach(b =>
-    b.setAttribute('aria-pressed', String(b.getAttribute('data-role') === role)));
-  $('client-box').hidden = role !== 'client';
-  $('role-help').textContent = ROLE_HELP[role];
-  if (role === 'client' && !peersLoaded) loadPeers();
-}
-
-document.querySelectorAll('[data-role]').forEach(b => b.addEventListener('click', () => {
-  machineEdited = true;
-  showRole(b.getAttribute('data-role'));
-}));
-$('upstream-pick').addEventListener('change', () => {
-  machineEdited = true;
-  $('upstream-manual-field').hidden = $('upstream-pick').value !== '*';
-});
-$('upstream-manual').addEventListener('input', () => { machineEdited = true; });
-
-async function loadPeers() {
-  const select = $('upstream-pick');
+async function refreshSetupState() {
   try {
-    const { peers } = await api('/api/setup/peers');
-    peersLoaded = true;
-    const options = peers.filter(p => !p.self).map(p => {
-      const label = p.online ? `${p.name} (${p.host})` : `${p.name} (${p.host}) - offline`;
-      const option = el('option', { value: p.host, text: label });
-      option.dataset.name = p.name;
-      return option;
-    });
-    if (savedUpstreamHost && !peers.some(p => p.host === savedUpstreamHost)) {
-      options.unshift(el('option', { value: savedUpstreamHost, text: savedUpstreamHost }));
-    }
-    select.replaceChildren(...options, el('option', { value: '*', text: 'Other (type the name)' }));
-    select.value = savedUpstreamHost || (options.length ? options[0].value : '*');
-    $('upstream-manual-field').hidden = select.value !== '*';
-  } catch (e) {
-    select.replaceChildren(el('option', { value: '*', text: 'Type the name' }));
-    select.value = '*';
-    $('upstream-manual-field').hidden = false;
-  }
-}
-
-async function refreshMachine() {
-  let machine;
-  try {
-    machine = await api('/api/setup/machine');
+    setupState = await api('/api/setup/state');
   } catch (e) {
     return;
   }
-  applyFirstRun(machine);
-  const server = machine.server;
-  if (machine.role !== 'client') setState('role-state', 'Server', 'ok');
-  else if (server && server.online) setState('role-state', `Client of ${server.name}`, 'ok');
-  else setState('role-state', 'Client: not connected', 'todo');
-  $('sso-box').hidden = !machine.sso_available;
-  $('sso-help').hidden = machine.sso_available;
-  if (!machine.sso_available) {
-    $('sso-help').textContent = machine.auth_mode === 'tailscale'
+  $('sso-box').hidden = !setupState.sso_available;
+  $('sso-help').hidden = setupState.sso_available;
+  if (!setupState.sso_available) {
+    $('sso-help').textContent = setupState.auth_mode === 'tailscale'
       ? 'Tailscale accounts are already the way in on this dashboard, so there is no password to skip.'
       : 'Sign in with Tailscale is not offered in the "tailscale+password" mode: the Tailscale account is '
         + 'already the first of the two checks there, so letting it replace the password would leave one check.';
   }
-  if (machineEdited) return;                 // never overwrite what is being edited
-  $('ts-sso').checked = !!machine.tailscale_sso;
-  savedUpstreamHost = (machine.upstream && machine.upstream.host) || '';
-  showRole(machine.role);
-  if (savedUpstreamHost && peersLoaded && [...$('upstream-pick').options].some(o => o.value === savedUpstreamHost)) {
-    $('upstream-pick').value = savedUpstreamHost;
-    $('upstream-manual-field').hidden = true;
-  }
-  if (server && !server.online && server.error) {
-    $('upstream-msg').className = 'msg bad';
-    $('upstream-msg').textContent = server.error;
-  }
+  if (!ssoEdited) $('ts-sso').checked = !!setupState.tailscale_sso;
+  renderFirstRun();
 }
 
-
-// ---------------------------------------------------------------- first run
-// Until a role is chosen there is exactly one question on this page. Everything else is hidden,
-// because a client machine has no use for a printer form and a server has none for a server picker.
-let firstRun = false;
-let manualHost = '';
-
-function applyFirstRun(machine) {
-  firstRun = !machine.setup_done;
-  $('firstrun').hidden = !firstRun;
-  for (const child of document.querySelector('main.setup').children) {
-    if (child.id !== 'firstrun') child.hidden = firstRun;
-  }
+function renderFirstRun() {
+  const show = !setupState.setup_done;
+  $('firstrun').hidden = !show;
+  if (!show) return;
+  const printers = setupState.printers || 0;
+  setState('fr-printers-state', printers ? `${printers} added` : 'none yet', printers ? 'ok' : 'todo');
+  setState('fr-remote-state', tsRunning ? 'Tailscale connected' : 'not connected', tsRunning ? 'ok' : 'todo');
 }
 
-function frStep(name) {
-  $('fr-role').hidden = name !== 'role';
-  $('fr-client').hidden = name !== 'client';
-}
+$('fr-find').addEventListener('click', () => {
+  $('discover').click();
+  $('printers-heading').scrollIntoView({ block: 'start' });
+});
 
-document.querySelectorAll('[data-pick]').forEach(button => button.addEventListener('click', async () => {
-  if (button.getAttribute('data-pick') === 'client') { frStep('client'); scanServers(); return; }
-  button.disabled = true;
-  try {
-    await api('/api/setup/machine', { role: 'server', setup_done: true });
-    machineEdited = false;
-    await refreshMachine();
-    $('discover').click();                       // start looking for printers without being asked
-    $('printers-heading').scrollIntoView({ block: 'start' });
-  } catch (e) {
-    alert(e.message);
-  } finally {
-    button.disabled = false;
-  }
-}));
+$('fr-remote-open').addEventListener('click', () => {
+  $('tailscale-card').open = true;
+  $('tailscale-card').scrollIntoView({ block: 'start' });
+});
 
-$('fr-back').addEventListener('click', () => frStep('role'));
-$('fr-scan').addEventListener('click', () => scanServers());
-
-// Tailscale is not up: say which problem it is and fix it from here. The Tailscale desktop app is
-// only a front end for the same service and sometimes will not open on Windows, so never send the
-// person there as the only way out.
-function renderTailscaleFix(ts) {
-  const box = $('fr-ts');
-  const msg = el('span', { class: 'msg' });
-  if (ts.installed === false) {
-    box.replaceChildren(
-      el('p', { class: 'fr-note', text: 'Tailscale is not installed on this PC. Client mode needs it.' }),
-      el('div', { class: 'actions' }, link(ts.download_url || 'https://tailscale.com/download', 'Download Tailscale', true),
-        el('button', { text: 'Check again', onclick: () => scanServers() })));
-    return;
-  }
-  const connect = el('button', {
-    class: 'primary', text: 'Connect Tailscale', onclick: async () => {
-      connect.disabled = true;
-      msg.className = 'msg';
-      msg.textContent = 'Connecting…';
-      try {
-        const r = await api('/api/setup/tailscale-up', {});
-        if (r.ok) { msg.textContent = ''; scanServers(); return; }
-        if (r.auth_url) {
-          window.open(r.auth_url, '_blank', 'noopener');
-          msg.replaceChildren('Pick your account in the new tab, then ', link(r.auth_url, 'open the sign-in page', true));
-        } else {
-          msg.className = 'msg bad';
-          msg.textContent = r.error || 'Tailscale did not connect.';
-        }
-      } catch (e) {
-        msg.className = 'msg bad';
-        msg.textContent = e.message;
-      }
-      connect.disabled = false;
-    },
-  });
-  const why = ts.state === 'NeedsLogin'
-    ? 'Tailscale is installed but not signed in. Connect it here, then pick your account.'
-    : `Tailscale is installed but not connected (${ts.state || 'unknown'}). You do not need the Tailscale app for this.`;
-  box.replaceChildren(el('p', { class: 'fr-note', text: why }), el('div', { class: 'actions' }, connect, msg));
-}
-
-function serverChoice(value, title, note) {
-  const input = el('input', { type: 'radio', name: 'fr-server', value });
-  input.addEventListener('change', () => {
-    $('fr-manual-field').hidden = value !== '*';
-    $('fr-save').disabled = value === '*' && !$('fr-manual').value.trim();
-  });
-  return el('label', {}, input, el('span', {}, el('b', { text: title }),
-    note ? el('span', { class: 'fr-host' }, ' ', note) : ''));
-}
-
-function renderServers(result) {
-  const box = $('fr-servers');
-  const found = result.servers || [];
-  const list = el('div', { class: 'fr-found' });
-  for (const server of found) {
-    list.append(serverChoice(server.host, server.name,
-      `${server.host} · seen as ${server.account || 'this machine'}`));
-  }
-  list.append(serverChoice('*', 'My server is not listed', 'type its Tailscale name'));
-  const manual = el('input', { id: 'fr-manual', placeholder: 'printer-pc.tailnet.ts.net',
-    spellcheck: 'false', autocomplete: 'off', value: manualHost });
-  manual.addEventListener('input', () => {
-    manualHost = manual.value;
-    $('fr-save').disabled = !manual.value.trim();
-  });
-  const manualField = el('label', { class: 'field', id: 'fr-manual-field', hidden: 'hidden' },
-    'Tailscale name of the server', manual);
-  const lede = found.length
-    ? `Found ${found.length} machine${found.length === 1 ? '' : 's'} running OpenPrintDeck.`
-    : `Searched ${result.peers_seen || 0} machine${result.peers_seen === 1 ? '' : 's'} on your tailnet. `
-      + 'None of them answered as an OpenPrintDeck server. Check that it is running there and that you '
-      + 'pressed Publish dashboard on it.';
-  box.replaceChildren(el('p', { class: 'fr-note', text: lede }), list, manualField);
-  if (found.length === 1) {                      // one answer: pick it, so this is a single click
-    list.querySelector('input').checked = true;
-    $('fr-save').disabled = false;
-  } else {
-    $('fr-save').disabled = true;
-  }
-}
-
-async function scanServers() {
-  const box = $('fr-servers');
-  $('fr-ts').replaceChildren();
-  $('fr-save').disabled = true;
-  box.replaceChildren(el('p', { class: 'fr-note', text: 'Looking for OpenPrintDeck on your tailnet…' }));
-  let result;
-  try {
-    result = await api('/api/setup/find-servers', {});
-  } catch (e) {
-    box.replaceChildren(el('p', { class: 'msg bad', text: e.message }));
-    return;
-  }
-  const ts = result.tailscale || {};
-  if (ts.state !== 'Running') {
-    box.replaceChildren();
-    renderTailscaleFix(ts);
-    return;
-  }
-  foundServers = result.servers || [];
-  renderServers(result);
-}
-
-$('fr-save').addEventListener('click', async () => {
-  const picked = document.querySelector('input[name="fr-server"]:checked');
-  const host = (picked && picked.value !== '*' ? picked.value : ($('fr-manual') || {}).value || '').trim();
-  const name = (foundName(host) || host.split('.')[0]);
+$('fr-done').addEventListener('click', async () => {
   const msg = $('fr-msg');
-  $('fr-save').disabled = true;
   msg.className = 'msg';
   msg.textContent = 'Saving…';
   try {
-    await api('/api/setup/machine', { role: 'client', upstream: { host, name }, setup_done: true });
-    machineEdited = false;
-    msg.className = 'msg ok';
-    msg.textContent = `Watching ${name}.`;
-    await refreshMachine();
+    await api('/api/setup/state', { setup_done: true });
+    await refreshSetupState();
   } catch (e) {
     msg.className = 'msg bad';
     msg.textContent = e.message;
-    $('fr-save').disabled = false;
   }
 });
 
-let foundServers = [];
-function foundName(host) {
-  const hit = foundServers.find(s => s.host === host);
-  return hit && hit.name;
-}
+let ssoEdited = false;
+$('ts-sso').addEventListener('change', () => { ssoEdited = true; });
 
-$('upstream-test').addEventListener('click', async () => {
-  const msg = $('upstream-msg');
-  const button = $('upstream-test');
-  button.disabled = true;
-  msg.className = 'msg';
-  msg.textContent = 'Asking the server…';
-  try {
-    const r = await api('/api/setup/test-upstream', { upstream: currentUpstream() });
-    msg.className = r.ok ? 'msg ok' : 'msg bad';
-    msg.textContent = r.ok
-      ? `${r.name} answered: it sees this machine as ${r.account || 'a tailnet device'}, `
-        + `${r.printers} printer${r.printers === 1 ? '' : 's'}, OpenPrintDeck ${r.version || '?'}.`
-      : r.error;
-  } catch (e) {
-    msg.className = 'msg bad';
-    msg.textContent = e.message;
-  } finally {
-    button.disabled = false;
-  }
-});
-
-$('role-save').addEventListener('click', async () => {
-  const msg = $('role-msg');
-  const button = $('role-save');
-  button.disabled = true;
-  msg.className = 'msg';
-  msg.textContent = 'Saving…';
-  try {
-    const body = { role: machineRole };
-    if (machineRole === 'client') body.upstream = currentUpstream();
-    await api('/api/setup/machine', body);
-    machineEdited = false;
-    msg.className = 'msg ok';
-    msg.textContent = machineRole === 'client'
-      ? 'Saved. The dashboard now shows the server\'s printers too.'
-      : 'Saved. This machine runs its own printers.';
-    refreshMachine();
-  } catch (e) {
-    msg.className = 'msg bad';
-    msg.textContent = e.message;
-  } finally {
-    button.disabled = false;
-  }
-});
 
 $('tk-create').addEventListener('click', async () => {
   const msg = $('tk-msg');
