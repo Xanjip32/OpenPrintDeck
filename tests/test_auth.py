@@ -51,7 +51,7 @@ class HashTests(unittest.TestCase):
         with self.assertRaises(config.ConfigError):
             config.validate({"users": [{"name": "a", "password_hash": "plaintext"}]})
         cfg = config.validate({"auth": {"mode": "password"}, "users": USERS})
-        self.assertEqual(cfg["auth"], {"mode": "password", "session_hours": 12})
+        self.assertEqual(cfg["auth"], {"mode": "password", "session_hours": 12, "tailscale_sso": False})
 
     def test_default_mode_is_tailscale(self):
         self.assertEqual(config.validate({})["auth"]["mode"], "tailscale")

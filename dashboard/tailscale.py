@@ -109,6 +109,40 @@ def status():
     }
 
 
+def peers():
+    """Machines on this tailnet, for picking the server in client mode.
+
+    [{host, name, online, os, self}] sorted online first. The host is the MagicDNS name, which
+    is what an HTTPS certificate is issued for, so it is also what client mode connects to.
+    """
+    if not find_cli():
+        return []
+    try:
+        _, out, timed_out = _run(["status", "--json"], 10)
+    except OSError:
+        return []
+    if timed_out:
+        return []
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return []
+    me = data.get("Self") or {}
+    nodes = [me] + [p for p in (data.get("Peer") or {}).values() if isinstance(p, dict)]
+    items = []
+    for node in nodes:
+        dns = (node.get("DNSName") or "").rstrip(".")
+        if not dns:
+            continue
+        items.append({"host": dns,
+                      "name": node.get("HostName") or dns.split(".")[0],
+                      "online": bool(node.get("Online")),
+                      "os": str(node.get("OS") or ""),
+                      "self": bool(me) and node.get("ID") == me.get("ID")})
+    items.sort(key=lambda x: (not x["online"], x["name"].lower()))
+    return items
+
+
 _login_lock = threading.Lock()
 
 

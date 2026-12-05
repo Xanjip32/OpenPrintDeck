@@ -68,6 +68,9 @@
   "read_only_users": [],
   "auth": {
     "mode": "tailscale",
-    "session_hours": 12
-  }
+    "session_hours": 12,
+    "tailscale_sso": false
+  },
+  "role": "server",
+  "upstream": {}
 }

@@ -3,7 +3,9 @@ import unittest
 
 from dashboard import qr
 
-URL = "https://os3dpms.tail464ff2.ts.net/"
+# A placeholder tailnet, never a real one. The length matters: 34 bytes is what makes this a
+# version-3 code (29 modules) in the assertions below, so keep any replacement 34 bytes long.
+URL = "https://printers.tail12345.ts.net/"
 
 
 def read_back(m):

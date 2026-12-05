@@ -107,6 +107,20 @@ For a link that is easier to remember, rename the PC in Tailscale (admin console
 *Edit machine name*, or `tailscale set --hostname=os3dpms`) and optionally your tailnet's name
 (admin console → DNS), then click **Publish dashboard** again.
 
+### Watch another machine (server and client)
+
+A second PC can show the printers of the first one. In **Setup > This machine** choose:
+
+- **Server** (the default): this machine runs the printers wired to it.
+- **Client**: this machine keeps its own printers *and* watches a server on your tailnet,
+  read-only. Pick the server from the list of your tailnet machines and click **Test connection**.
+
+Both machines sign in to the same Tailscale account, and the server must have published itself
+with **Publish dashboard**. Nothing is stored on the client: the server recognises the client by
+the Tailscale account that `tailscale serve` stamps on each request, and checks it against
+*Allowed Tailscale accounts*. A client sends only GET requests, so it cannot start, pause, cancel
+or send files to the server's printers. Details: [docs/REMOTE_ACCESS.md](docs/REMOTE_ACCESS.md).
+
 ### Install the Tailscale dashboard as an app (PC, iPhone, Android)
 
 The dashboard installs like an app: its own window or full screen, with an icon, and no address bar.
@@ -201,7 +215,10 @@ py run.py --remove-user viewer1
 ```
 
 Then set `"auth": {"mode": "tailscale+password"}` (both) or `"password"` in `config.json` and
-restart. Roles: **admin** and **operator** may upload and control, **viewer** only watches. The
+restart. With `"password"` you can also turn on **Sign in with Tailscale** (*Setup > Remote
+access*), which lets an allowed Tailscale account sign in without typing a password.
+It is not offered in `tailscale+password`, where the Tailscale account is already the first of
+the two checks. Roles: **admin** and **operator** may upload and control, **viewer** only watches. The
 Setup page on the PC itself never asks for a password. Details: [docs/REMOTE_ACCESS.md](docs/REMOTE_ACCESS.md).
 
 ## Orca Slicer plugin (optional, beta)
@@ -226,7 +243,9 @@ The setup page writes `config.json`. Settings that are only in the file:
 | `allowed_users` | `[]` | Tailscale logins allowed in; empty = everyone in your tailnet |
 | `require_tailscale_identity` | `true` | Refuse requests without a Tailscale user (for example tagged devices) |
 | `read_only_users` | `[]` | Tailscale logins that may watch but not upload or control |
-| `auth` | `{"mode": "tailscale"}` | `tailscale`, `password` or `tailscale+password`; `session_hours` (default 12) |
+| `auth` | `{"mode": "tailscale"}` | `tailscale`, `password` or `tailscale+password`; `session_hours` (default 12); `tailscale_sso` (default `false`): let an allowed Tailscale account sign in without a password, in the `password` mode only |
+| `role` | `"server"` | `server` (runs its own printers) or `client` (also watches a server on your tailnet, read-only) |
+| `upstream` | `{}` | Client mode: `host` (the server's full Tailscale name, `pc.tailnet.ts.net`), `name`, `poll_seconds` (2–300, default 5) |
 | `users` | `[]` | Dashboard accounts (hashes only); manage with `run.py --add-user` / `--remove-user` |
 | `camera` | `{}` | `remote_max_fps` (1–30, default 5): picture cap for viewers over Tailscale, the PC itself gets every picture; `snapshot_interval_s` (0.05–10, default 0.2): wait between pictures from a JPEG snapshot URL (one kept-alive connection); `idle_seconds` (5–3600, default 20): camera connection closes this long after the last viewer |
 | `api_tokens` | `[]` | API tokens for programs such as the Orca Slicer plugin (hashes only); manage on the Setup page or with `run.py --add-token NAME [--role viewer]` / `--remove-token NAME` |

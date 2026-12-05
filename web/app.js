@@ -22,11 +22,45 @@ const cameraObserver = new IntersectionObserver(entries => {
 let info = {};
 let maxUploadMb = 1024;
 
-let printers = [];
+let printers = [];                   // local printers, then the watched server's (client mode)
+let localPrinters = [];              // printers of this machine
+let remoteFleet = { enabled: false };  // client mode: the server being watched and its printers
 const statuses = new Map();          // printer id -> last status from the server
 const tiles = new Map();             // printer id -> camera card
 
 // ---------------------------------------------------------------- small helpers
+const allPrinters = () => [...localPrinters, ...(remoteFleet.printers || [])];
+
+// Client mode: the printers of the server this machine watches. They arrive with their status in
+// one call, already marked `remote`, with no capabilities, so no control or upload button appears.
+// Returns true when the set of remote printers changed and the cards must be rebuilt.
+async function loadRemote() {
+  if (info.machine_role !== 'client') {
+    const had = !!(remoteFleet.printers || []).length;
+    remoteFleet = { enabled: false };
+    return had;
+  }
+  let data;
+  try {
+    const r = await fetch('/api/remote');
+    if (!r.ok) return false;
+    data = await r.json();
+  } catch (e) {
+    return false;                    // dashboard restarting
+  }
+  const ids = list => (list || []).map(p => p.id).join('|');
+  const changed = ids(data.printers) !== ids(remoteFleet.printers);
+  remoteFleet = data;
+  for (const [id, st] of Object.entries(data.status || {})) statuses.set(id, st);
+  return changed;
+}
+
+async function loadPrinters() {
+  localPrinters = await (await fetch('/api/printers')).json();
+  await loadRemote();
+  printers = allPrinters();
+}
+
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -162,7 +196,17 @@ function openModal(p) {
   $('mname').textContent = p.name;
   $('mopen').classList.toggle('hidden', !canMainsail(p));
   mimg.style.transform = camTransform(p);
-  mimg.src = `/cam/${encodeURIComponent(p.id)}?t=${Date.now()}`;
+  if (p.remote) {
+    // No stream is passed through from the watched server: refresh the picture instead.
+    const again = () => {
+      if (modalPrinter !== p) return;
+      mimg.src = `${p.snap}?t=${Date.now()}`;
+      modalTimer = setTimeout(again, 1000);
+    };
+    again();
+  } else {
+    mimg.src = `/cam/${encodeURIComponent(p.id)}?t=${Date.now()}`;
+  }
   modal.classList.add('show');
 }
 function closeModal() {
@@ -247,6 +291,9 @@ function buildTile(p) {
   };
   const c = caps(p);
   q('.meta').textContent = [p.manufacturer, p.model, p.location].filter(Boolean).join(' · ');
+  // A printer on the watched server: say where it is. Its capabilities arrive empty, so no
+  // control or send button is built; ask() below also refuses a dropped file.
+  if (p.remote) q('.top').insertBefore(el('span', { class: 'badge', text: `on ${p.server}` }), q('.hide'));
   if (!c.can_upload || info.can_control === false) sendBtn.remove();
   if (!c.can_start_print) q('.confirm label').remove();
   q('.pause').addEventListener('click', () => control(p, 'pause'));
@@ -306,7 +353,7 @@ function buildTile(p) {
       return;
     }
     try {
-      const r = await fetch(`/snap/${id}?t=${Date.now()}`, { cache: 'no-store' });
+      const r = await fetch(`${p.snap || `/snap/${id}`}?t=${Date.now()}`, { cache: 'no-store' });
       if (!r.ok) {
         const data = await r.json().catch(() => ({}));
         throw new Error(data.error || `Camera error (HTTP ${r.status})`);
@@ -345,6 +392,7 @@ function buildTile(p) {
   startBox.addEventListener('change', () => q('.warn').classList.toggle('hidden', !startBox.checked));
 
   function ask(file) {
+    if (p.remote) { toast(`${p.name} is on ${p.server}. Send files from that machine.`, true); return; }
     if (busy) { toast(`${p.name}: upload already running`, true); return; }
     if (!UPLOAD_RE.test(file.name)) { toast('Only .gcode or .3mf files', true); return; }
     if (file.size > maxUploadMb * 1048576) { toast(`File is larger than ${maxUploadMb} MB`, true); return; }
@@ -490,6 +538,11 @@ function refresh() {
       : 'No printers match this filter.';
     grid.append(el('div', { class: 'empty-card' }, el('strong', { text: why })));
   }
+  const note = $('remote-note');
+  const server = remoteFleet.server;
+  const trouble = remoteFleet.enabled && server && !server.online;
+  note.textContent = trouble ? server.error || `${server.name} is not answering.` : '';
+  note.classList.toggle('hidden', !trouble);
   if (view === 'list' && printers.length) renderList(shown);
   renderCounts();
   renderDevices();
@@ -511,7 +564,8 @@ function renderCounts() {
 // Devices page: Add, Edit and Remove. On the printer PC, and remotely for accounts listed in Setup.
 function deviceActions(p) {
   const box = actionButtons(p, false);
-  if (!info.can_edit) return box;
+  // A printer on the watched server is set up on that machine, not here.
+  if (p.remote || !info.can_edit) return box;
   box.append(
     el('button', { text: 'Edit', onclick: () => openPrinterDialog(p.id) }),
     el('button', { text: 'Remove', onclick: () => removePrinter(p) }));
@@ -535,7 +589,7 @@ async function saveDevices(list) {
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok || !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
-  printers = await (await fetch('/api/printers')).json();
+  await loadPrinters();
   render();
 }
 
@@ -679,7 +733,7 @@ function actionButtons(p, withSend) {
   const box = el('div', { class: 'row-actions' });
   box.append(el('button', { text: 'Camera', onclick: () => openModal(p) }));
   if (canMainsail(p)) box.append(el('button', { text: 'Mainsail', onclick: () => openMainsail(p) }));
-  if (withSend && tiles.has(p.id)) {
+  if (withSend && !p.remote && tiles.has(p.id)) {
     box.append(el('button', { class: 'primary', text: 'Send file', onclick: () => {
       view = 'grid';
       save('os3dpms.view', view);
@@ -727,7 +781,9 @@ function renderDevices() {
   const term = $('device-search').value.trim().toLowerCase();
   const rows = printers.filter(p => !term || p.name.toLowerCase().includes(term) || (p.type || '').includes(term));
   box.replaceChildren(table([
-    { label: 'Name', cell: p => el('b', { text: p.name }) },
+    { label: 'Name', cell: p => (p.remote
+      ? el('span', {}, el('b', { text: p.name }), ' ', el('span', { class: 'badge', text: `on ${p.server}` }))
+      : el('b', { text: p.name })) },
     { label: 'Type', cell: p => TYPE_NAMES[p.type] || p.type },
     { label: 'Location', class: 'muted', cell: p => p.location || '—' },
     { label: 'Status', cell: p => chip(statuses.get(p.id)) },
@@ -1042,6 +1098,12 @@ function renderSettings() {
   if (!alertsBtn.classList.contains('hidden')) actions.push(el('button', { text: alertsBtn.textContent, onclick: () => alertsBtn.click() }));
   if (!actions.length) actions.push(el('span', { class: 'muted', text: standalone ? 'Installed as an app.' : 'Nothing to set up here.' }));
   $('device-actions').replaceChildren(...actions);
+  const watched = remoteFleet.server;
+  $('machine-text').textContent = info.machine_role === 'client'
+    ? (watched && watched.online
+      ? `Client: its own printers, and ${watched.name} watched over Tailscale as ${watched.account || 'this machine'}.`
+      : `Client of ${(watched && watched.name) || 'a server'}, not connected right now.`)
+    : 'Server: it runs its own printers.';
   const show = showButtons();
   $('hidden-list').replaceChildren(...(show.length ? show : [el('span', { class: 'muted', text: 'No hidden cameras.' })]));
 }
@@ -1067,13 +1129,19 @@ window.addEventListener('hashchange', route);
 
 // ---------------------------------------------------------------- status
 async function pollStatuses() {
-  await Promise.all(printers.map(async p => {
+  const listChanged = await loadRemote();
+  await Promise.all(localPrinters.map(async p => {
     try {
       const r = await fetch(`/api/status/${encodeURIComponent(p.id)}`);
       if (r.ok) statuses.set(p.id, await r.json());
     } catch (e) { /* dashboard restarting */ }
   }));
-  refresh();
+  if (listChanged) {
+    printers = allPrinters();
+    render();                        // render() calls refresh() itself
+  } else {
+    refresh();
+  }
   setTimeout(pollStatuses, STATUS_MS);
 }
 
@@ -1261,7 +1329,7 @@ async function start() {
     if (!me.ok) { notice(grid, info.error || 'Access denied'); return; }
     showUser();
     maxUploadMb = info.max_upload_mb || maxUploadMb;
-    printers = await (await fetch('/api/printers')).json();
+    await loadPrinters();
     render();
     route();
     updateAlertsButton();

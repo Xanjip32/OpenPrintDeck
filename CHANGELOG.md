@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+### Sign in with Tailscale
+
+- The sign-in page can offer **Sign in with Tailscale** instead of a user name and password.
+  Reached through Tailscale, the account is already known and it is one click; on the PC itself
+  Tailscale is asked to log in, the person picks their account (Google, GitHub, Microsoft...) on
+  tailscale.com, and the account Tailscale reports becomes the session
+- Off until you turn it on: *Setup > Remote access > Let these accounts sign in without a
+  password* (`auth.tailscale_sso`). It is offered in the `password` mode only. In
+  `tailscale+password` the Tailscale account is already the first of the two checks, so letting it
+  replace the password as well would leave one check, and the Setup page says so instead of
+  offering it
+- The same `allowed_users` list decides who may sign in this way, and every attempt is in
+  `audit.log` with `method: tailscale`
+
+### Server and client machines
+
+- **Setup > This machine** has two buttons: **Server** (it runs its own printers, as before) and
+  **Client**. A client keeps its own printers *and* watches an OpenPrintDeck server on your
+  tailnet, read-only: status, job, progress and camera picture, with no control or send buttons.
+  Client mode lists your tailnet machines to pick the server from, and **Test connection** reports
+  what the server sees before you save
+- Nothing is stored on the client to prove who it is. The server publishes itself with
+  `tailscale serve`, which stamps each request with the Tailscale account of the machine that
+  sent it, and the server checks that account against its own *Allowed Tailscale accounts*. The
+  server is proved by its HTTPS certificate for `<machine>.<tailnet>.ts.net`: certificates are
+  verified, and a certificate error is reported rather than worked around
+- A client only ever sends GET requests, so it cannot start, pause, cancel or upload on the
+  server even if its account is allowed to. Control calls for a watched printer are refused here
+- When the server cannot be read, the dashboard shows the server's own reason (for example that
+  this machine's Tailscale account is not on its allowed list) instead of a bare "offline", and an
+  unreachable server is asked less often
+- New config keys `role` (`server` / `client`) and `upstream` (`host`, `name`, `poll_seconds`).
+  Switching back to Server keeps the saved address, so switching again does not mean typing it
+  again
+
 ### Renamed to OpenPrintDeck (formerly OS_3DPMS)
 
 - The project is now **OpenPrintDeck**: README, docs, dashboard/Setup/login titles, server banner

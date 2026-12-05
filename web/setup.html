@@ -21,6 +21,34 @@
     <h1>Printer setup</h1>
     <p>Add a printer and save it to check the connection and preview its camera.</p>
   </div>
+  <section class="card machine-card" aria-labelledby="machine-heading">
+    <h2 id="machine-heading">This machine <span class="state" id="role-state"></span></h2>
+    <p>A <b>server</b> runs the printers wired to this machine. A <b>client</b> keeps its own printers
+      and also watches a server on your tailnet, read-only.</p>
+    <div class="segmented" role="group" aria-label="What this machine is">
+      <button type="button" data-role="server" aria-pressed="true">Server</button>
+      <button type="button" data-role="client" aria-pressed="false">Client</button>
+    </div>
+    <p class="field-help" id="role-help"></p>
+    <div class="upstream" id="client-box" hidden>
+      <label class="field">Server to watch <select id="upstream-pick"></select></label>
+      <label class="field" id="upstream-manual-field" hidden>Tailscale name of the server
+        <input id="upstream-manual" placeholder="printer-pc.tailnet.ts.net" spellcheck="false" autocomplete="off">
+      </label>
+      <p class="field-help">Both machines sign in to the same Tailscale account, and the server must have
+        published itself (Remote access, below). No password or token is kept here: the server recognises
+        this machine by its Tailscale account, and its HTTPS certificate proves it is the right machine.</p>
+      <div class="actions">
+        <button type="button" id="upstream-test">Test connection</button>
+        <span class="msg" id="upstream-msg" role="status"></span>
+      </div>
+    </div>
+    <div class="actions card-footer">
+      <button type="button" class="primary" id="role-save">Save</button>
+      <span class="msg" id="role-msg" role="status"></span>
+    </div>
+  </section>
+
   <section class="card printers-card" aria-labelledby="printers-heading">
     <h2 id="printers-heading">Printers <span class="state" id="pr-state"></span></h2>
     <div class="actions add-printer">
@@ -56,6 +84,9 @@
         <input id="allowed" placeholder="you@example.com" autocomplete="off" spellcheck="false">
       </label>
       <p class="field-help">Separate emails with commas. Leave blank to allow everyone on your Tailscale network.</p>
+      <label class="check" id="sso-box" hidden><input type="checkbox" id="ts-sso">
+        Let these accounts sign in without a password ("Sign in with Tailscale")</label>
+      <p class="field-help" id="sso-help" hidden></p>
       <div class="actions">
         <button id="save-allowed">Save allowed accounts</button>
         <span class="msg" id="allowed-msg" role="status"></span>
