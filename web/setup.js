@@ -765,6 +765,7 @@ async function refreshMachine() {
   } catch (e) {
     return;
   }
+  applyFirstRun(machine);
   const server = machine.server;
   if (machine.role !== 'client') setState('role-state', 'Server', 'ok');
   else if (server && server.online) setState('role-state', `Client of ${server.name}`, 'ok');
@@ -789,6 +790,176 @@ async function refreshMachine() {
     $('upstream-msg').className = 'msg bad';
     $('upstream-msg').textContent = server.error;
   }
+}
+
+
+// ---------------------------------------------------------------- first run
+// Until a role is chosen there is exactly one question on this page. Everything else is hidden,
+// because a client machine has no use for a printer form and a server has none for a server picker.
+let firstRun = false;
+let manualHost = '';
+
+function applyFirstRun(machine) {
+  firstRun = !machine.setup_done;
+  $('firstrun').hidden = !firstRun;
+  for (const child of document.querySelector('main.setup').children) {
+    if (child.id !== 'firstrun') child.hidden = firstRun;
+  }
+}
+
+function frStep(name) {
+  $('fr-role').hidden = name !== 'role';
+  $('fr-client').hidden = name !== 'client';
+}
+
+document.querySelectorAll('[data-pick]').forEach(button => button.addEventListener('click', async () => {
+  if (button.getAttribute('data-pick') === 'client') { frStep('client'); scanServers(); return; }
+  button.disabled = true;
+  try {
+    await api('/api/setup/machine', { role: 'server', setup_done: true });
+    machineEdited = false;
+    await refreshMachine();
+    $('discover').click();                       // start looking for printers without being asked
+    $('printers-heading').scrollIntoView({ block: 'start' });
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    button.disabled = false;
+  }
+}));
+
+$('fr-back').addEventListener('click', () => frStep('role'));
+$('fr-scan').addEventListener('click', () => scanServers());
+
+// Tailscale is not up: say which problem it is and fix it from here. The Tailscale desktop app is
+// only a front end for the same service and sometimes will not open on Windows, so never send the
+// person there as the only way out.
+function renderTailscaleFix(ts) {
+  const box = $('fr-ts');
+  const msg = el('span', { class: 'msg' });
+  if (ts.installed === false) {
+    box.replaceChildren(
+      el('p', { class: 'fr-note', text: 'Tailscale is not installed on this PC. Client mode needs it.' }),
+      el('div', { class: 'actions' }, link(ts.download_url || 'https://tailscale.com/download', 'Download Tailscale', true),
+        el('button', { text: 'Check again', onclick: () => scanServers() })));
+    return;
+  }
+  const connect = el('button', {
+    class: 'primary', text: 'Connect Tailscale', onclick: async () => {
+      connect.disabled = true;
+      msg.className = 'msg';
+      msg.textContent = 'Connecting…';
+      try {
+        const r = await api('/api/setup/tailscale-up', {});
+        if (r.ok) { msg.textContent = ''; scanServers(); return; }
+        if (r.auth_url) {
+          window.open(r.auth_url, '_blank', 'noopener');
+          msg.replaceChildren('Pick your account in the new tab, then ', link(r.auth_url, 'open the sign-in page', true));
+        } else {
+          msg.className = 'msg bad';
+          msg.textContent = r.error || 'Tailscale did not connect.';
+        }
+      } catch (e) {
+        msg.className = 'msg bad';
+        msg.textContent = e.message;
+      }
+      connect.disabled = false;
+    },
+  });
+  const why = ts.state === 'NeedsLogin'
+    ? 'Tailscale is installed but not signed in. Connect it here, then pick your account.'
+    : `Tailscale is installed but not connected (${ts.state || 'unknown'}). You do not need the Tailscale app for this.`;
+  box.replaceChildren(el('p', { class: 'fr-note', text: why }), el('div', { class: 'actions' }, connect, msg));
+}
+
+function serverChoice(value, title, note) {
+  const input = el('input', { type: 'radio', name: 'fr-server', value });
+  input.addEventListener('change', () => {
+    $('fr-manual-field').hidden = value !== '*';
+    $('fr-save').disabled = value === '*' && !$('fr-manual').value.trim();
+  });
+  return el('label', {}, input, el('span', {}, el('b', { text: title }),
+    note ? el('span', { class: 'fr-host' }, ' ', note) : ''));
+}
+
+function renderServers(result) {
+  const box = $('fr-servers');
+  const found = result.servers || [];
+  const list = el('div', { class: 'fr-found' });
+  for (const server of found) {
+    list.append(serverChoice(server.host, server.name,
+      `${server.host} · seen as ${server.account || 'this machine'}`));
+  }
+  list.append(serverChoice('*', 'My server is not listed', 'type its Tailscale name'));
+  const manual = el('input', { id: 'fr-manual', placeholder: 'printer-pc.tailnet.ts.net',
+    spellcheck: 'false', autocomplete: 'off', value: manualHost });
+  manual.addEventListener('input', () => {
+    manualHost = manual.value;
+    $('fr-save').disabled = !manual.value.trim();
+  });
+  const manualField = el('label', { class: 'field', id: 'fr-manual-field', hidden: 'hidden' },
+    'Tailscale name of the server', manual);
+  const lede = found.length
+    ? `Found ${found.length} machine${found.length === 1 ? '' : 's'} running OpenPrintDeck.`
+    : `Searched ${result.peers_seen || 0} machine${result.peers_seen === 1 ? '' : 's'} on your tailnet. `
+      + 'None of them answered as an OpenPrintDeck server. Check that it is running there and that you '
+      + 'pressed Publish dashboard on it.';
+  box.replaceChildren(el('p', { class: 'fr-note', text: lede }), list, manualField);
+  if (found.length === 1) {                      // one answer: pick it, so this is a single click
+    list.querySelector('input').checked = true;
+    $('fr-save').disabled = false;
+  } else {
+    $('fr-save').disabled = true;
+  }
+}
+
+async function scanServers() {
+  const box = $('fr-servers');
+  $('fr-ts').replaceChildren();
+  $('fr-save').disabled = true;
+  box.replaceChildren(el('p', { class: 'fr-note', text: 'Looking for OpenPrintDeck on your tailnet…' }));
+  let result;
+  try {
+    result = await api('/api/setup/find-servers', {});
+  } catch (e) {
+    box.replaceChildren(el('p', { class: 'msg bad', text: e.message }));
+    return;
+  }
+  const ts = result.tailscale || {};
+  if (ts.state !== 'Running') {
+    box.replaceChildren();
+    renderTailscaleFix(ts);
+    return;
+  }
+  foundServers = result.servers || [];
+  renderServers(result);
+}
+
+$('fr-save').addEventListener('click', async () => {
+  const picked = document.querySelector('input[name="fr-server"]:checked');
+  const host = (picked && picked.value !== '*' ? picked.value : ($('fr-manual') || {}).value || '').trim();
+  const name = (foundName(host) || host.split('.')[0]);
+  const msg = $('fr-msg');
+  $('fr-save').disabled = true;
+  msg.className = 'msg';
+  msg.textContent = 'Saving…';
+  try {
+    await api('/api/setup/machine', { role: 'client', upstream: { host, name }, setup_done: true });
+    machineEdited = false;
+    msg.className = 'msg ok';
+    msg.textContent = `Watching ${name}.`;
+    await refreshMachine();
+  } catch (e) {
+    msg.className = 'msg bad';
+    msg.textContent = e.message;
+    $('fr-save').disabled = false;
+  }
+});
+
+let foundServers = [];
+function foundName(host) {
+  const hit = foundServers.find(s => s.host === host);
+  return hit && hit.name;
 }
 
 $('upstream-test').addEventListener('click', async () => {

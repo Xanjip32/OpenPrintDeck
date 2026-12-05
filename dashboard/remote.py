@@ -172,6 +172,14 @@ class Upstream:
             self.online, self.error, self.last_ok = True, "", time.time()
         return True
 
+    def probe(self):
+        """Cheap check used when scanning the tailnet: one GET to /api/me."""
+        try:
+            me = self._get_json("/api/me")
+        except RemoteError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "account": str(me.get("user") or ""), "version": str(me.get("version") or "")}
+
     def handshake(self):
         """One-shot check for the Setup page's "Test connection" button."""
         try:

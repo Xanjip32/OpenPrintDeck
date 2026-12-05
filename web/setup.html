@@ -17,6 +17,36 @@
   </nav>
 </header>
 <main class="setup">
+  <section class="card firstrun" id="firstrun" hidden aria-labelledby="fr-title">
+    <h1 id="fr-title">Set up OpenPrintDeck</h1>
+
+    <div class="fr-step" id="fr-role">
+      <p class="fr-lede">What is this machine?</p>
+      <div class="fr-choices">
+        <button type="button" class="fr-choice" data-pick="server">
+          <span class="fr-choice-title">Server</span>
+          <span class="fr-choice-note">The printers are connected to this machine. You add them next.</span>
+        </button>
+        <button type="button" class="fr-choice" data-pick="client">
+          <span class="fr-choice-title">Client</span>
+          <span class="fr-choice-note">Watch printers on a machine that already runs OpenPrintDeck. Nothing to add here.</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="fr-step" id="fr-client" hidden>
+      <p class="fr-lede">Which machine runs your printers?</p>
+      <div id="fr-ts"></div>
+      <div id="fr-servers" aria-live="polite"></div>
+      <div class="actions">
+        <button type="button" id="fr-back">Back</button>
+        <button type="button" id="fr-scan">Search again</button>
+        <button type="button" class="primary" id="fr-save" disabled>Watch this server</button>
+        <span class="msg" id="fr-msg" role="status"></span>
+      </div>
+    </div>
+  </section>
+
   <div class="setup-intro">
     <h1>Printer setup</h1>
     <p>Add a printer and save it to check the connection and preview its camera.</p>

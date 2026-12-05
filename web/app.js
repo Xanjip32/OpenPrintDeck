@@ -495,10 +495,27 @@ function hidePrinter(id, hide) {
   render();
 }
 
-function notice(container, text, localSetup = false) {
+function notice(container, text, action = null) {
   const panel = el('div', { class: 'empty-card' }, el('strong', { text }));
-  if (localSetup) panel.append(el('div', { class: 'actions' }, el('a', { class: 'btn primary', href: '/setup', text: 'Add a printer' })));
+  if (action) panel.append(el('div', { class: 'actions' },
+    el('a', { class: 'btn primary', href: action.href, text: action.label })));
   container.replaceChildren(panel);
+}
+
+// Three different situations used to share one sentence that linked nowhere.
+function emptyDashboard(container) {
+  const here = !!info.setup_url;                 // this browser is on the machine itself
+  if (!info.setup_done) {
+    return notice(container, 'This machine is not set up yet.',
+      here ? { href: info.setup_url, label: 'Set up this machine' } : null);
+  }
+  if (info.machine_role === 'client') {
+    return notice(container, `No printers from ${info.watching || 'the server'} yet.`,
+      here ? { href: info.setup_url, label: 'Change the server' } : null);
+  }
+  return notice(container, here ? 'No printers yet.'
+    : 'No printers yet. They are added on the machine the printers are connected to.',
+    here ? { href: info.setup_url, label: 'Add a printer' } : null);
 }
 
 // Create or remove camera cards to match the printer list and hidden cameras.
@@ -531,7 +548,7 @@ function refresh() {
   $('list').classList.toggle('hidden', view !== 'list');
   grid.querySelector(':scope > .empty-card')?.remove();
   if (!printers.length) {
-    notice(grid, info.admin ? 'No printers yet.' : 'No printers yet. Add them in Setup on the printer PC.', info.admin);
+    emptyDashboard(grid);
     $('list').replaceChildren();
   } else if (!shown.length) {
     const why = printers.every(p => hiddenIds.has(p.id)) ? 'All cameras are hidden. Use "Hidden" above to show them.'
@@ -777,7 +794,7 @@ function renderList(rows) {
 
 function renderDevices() {
   const box = $('devices');
-  if (!printers.length) { notice(box, 'No printers yet.', info.admin); return; }
+  if (!printers.length) { emptyDashboard(box); return; }
   const term = $('device-search').value.trim().toLowerCase();
   const rows = printers.filter(p => !term || p.name.toLowerCase().includes(term) || (p.type || '').includes(term));
   box.replaceChildren(table([
@@ -1098,6 +1115,7 @@ function renderSettings() {
   if (!alertsBtn.classList.contains('hidden')) actions.push(el('button', { text: alertsBtn.textContent, onclick: () => alertsBtn.click() }));
   if (!actions.length) actions.push(el('span', { class: 'muted', text: standalone ? 'Installed as an app.' : 'Nothing to set up here.' }));
   $('device-actions').replaceChildren(...actions);
+  if (info.setup_url) document.querySelectorAll('.setup-link').forEach(e => e.classList.remove('hidden'));
   const watched = remoteFleet.server;
   $('machine-text').textContent = info.machine_role === 'client'
     ? (watched && watched.online

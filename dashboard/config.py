@@ -44,6 +44,7 @@ DEFAULTS = {
     "users": [],                    # dashboard accounts for password login (hashes only)
     "api_tokens": [],               # tokens for programs (Orca Slicer plugin): SHA-256 only
     "camera": {},                   # remote_max_fps, snapshot_interval_s, idle_seconds (CAMERA_DEFAULTS)
+    "setup_done": False,            # False until the first run has chosen a role (shows the setup steps)
     "role": "server",               # "server" or "client" (MACHINE_ROLES)
     "upstream": {},                 # client mode: the server to watch (host, name, poll_seconds)
 }
@@ -306,6 +307,7 @@ def _validate_auth(cfg):
 
 def _validate_role(cfg):
     """server/client role, and in client mode which OpenPrintDeck server this machine watches."""
+    cfg["setup_done"] = bool(cfg.get("setup_done", False))
     role = str(cfg.get("role") or "server").strip().lower()
     if role not in MACHINE_ROLES:
         raise ConfigError("role must be server or client")
@@ -469,6 +471,9 @@ def _migrate(raw):
     behaviour they had; newly added printers always carry an explicit mode and are left alone.
     """
     changed = False
+    if "setup_done" not in raw and (raw.get("printers") or raw.get("upstream")):
+        raw["setup_done"] = True
+        changed = True
     for p in raw.get("printers") or []:
         if isinstance(p, dict) and p.get("type") == "bambu" and "mode" not in p:
             p["mode"] = "control"

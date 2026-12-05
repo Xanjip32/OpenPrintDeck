@@ -37,6 +37,8 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="6" height="6" rx="1"/><rect x="3" y="14" width="6" height="6" rx="1"/><path d="M13 6h8M13 9h5M13 16h8M13 19h5"/></svg><span>Queue</span></a>
   <a href="#/files" data-nav="files" title="Files">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg><span>Files</span></a>
+  <a href="/setup" data-nav="setup" class="hidden setup-link" title="Setup">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Setup</span></a>
   <a href="#/settings" data-nav="settings" title="Settings">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Settings</span></a>
 </nav>
@@ -165,7 +167,7 @@
   </div>
   <img id="mimg" alt="">
 </div>
-<div id="toasts"></div>
+<div id="toasts" role="status" aria-live="polite"></div>
 
 <dialog id="detail-dialog" class="form-dialog wide" aria-labelledby="detail-title">
   <div class="detail-head"><h2 id="detail-title"></h2><span class="grow"></span><button type="button" id="detail-close">Close</button></div>

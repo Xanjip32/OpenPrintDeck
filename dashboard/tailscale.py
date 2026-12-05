@@ -20,6 +20,11 @@ DOWNLOAD_URL = "https://tailscale.com/download"
 CANDIDATES = [
     r"C:\Program Files\Tailscale\tailscale.exe",
     r"C:\Program Files (x86)\Tailscale\tailscale.exe",
+    # Package managers put it elsewhere and often outside this process's PATH.
+    os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links\tailscale.exe"),
+    os.path.expandvars(r"%USERPROFILE%\scoop\shims\tailscale.exe"),
+    os.path.expandvars(r"%USERPROFILE%\scoop\apps\tailscale\current\tailscale.exe"),
+    os.path.expandvars(r"%ProgramData%\chocolatey\bin\tailscale.exe"),
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
     "/usr/bin/tailscale",
     "/usr/local/bin/tailscale",
@@ -186,6 +191,50 @@ def start_login(wait=20):
         if found["url"]:
             return {"ok": True, "auth_url": found["url"]}
         return {"ok": False, "error": "Tailscale did not give a sign-in link. Open the Tailscale app and log in there."}
+
+
+def bring_up(wait=20):
+    """`tailscale up`: connect this machine without needing the Tailscale app to open.
+
+    The desktop app is only a front end for the same service, and on Windows it sometimes will
+    not start while the service itself is fine. Returns the sign-in URL when it needs an account.
+    """
+    with _login_lock:
+        st = status()
+        if not st["installed"]:
+            return {"ok": False, "error": "Tailscale is not installed on this PC.",
+                    "download_url": DOWNLOAD_URL}
+        if st["state"] == "Running":
+            return {"ok": True, "already": True}
+        if st.get("auth_url"):
+            return {"ok": False, "auth_url": st["auth_url"]}
+        proc = subprocess.Popen([find_cli(), "up"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        found = {"url": ""}
+
+        def reader():
+            for raw in proc.stdout:
+                m = URL_RE.search(raw.decode("utf-8", "replace"))
+                if m and safe_url(m.group(0)) and not found["url"]:
+                    found["url"] = m.group(0)
+
+        threading.Thread(target=reader, daemon=True).start()
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            st = status()
+            if st["state"] == "Running":
+                return {"ok": True}
+            if found["url"] or st.get("auth_url"):
+                return {"ok": False, "auth_url": found["url"] or st["auth_url"]}
+            if proc.poll() is not None:
+                time.sleep(0.5)
+                break
+            time.sleep(0.5)
+        st = status()
+        if st["state"] == "Running":
+            return {"ok": True}
+        return {"ok": False, "error": st.get("detail") or
+                "Tailscale did not connect. Check that the Tailscale service is running on this PC."}
 
 
 def serve_targets():

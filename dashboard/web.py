@@ -25,6 +25,7 @@ import urllib.error
 import urllib.parse
 import uuid
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 
@@ -84,6 +85,8 @@ TOKEN_USER = "token:"         # identity prefix of requests with an API token (O
 # Tailscale account is already the first of two factors, so letting it stand in for the password
 # as well would quietly turn that mode into single-factor.
 SSO_MODES = ("password",)
+PROBE_PEERS = 32      # how many tailnet machines to ask "are you an OpenPrintDeck server?"
+PROBE_TIMEOUT = 2.5
 PLUGIN_ACTIONS = ("queue", "send", "print")
 AUTO_USER = "auto-start"       # audit log and history name for jobs the queue starts by itself
 AUTO_TICK_S = 5                # how often the auto-start looks at the queue
@@ -545,6 +548,8 @@ class App:
         if "upstream" in payload:
             given = payload["upstream"] if isinstance(payload["upstream"], dict) else {}
             raw["upstream"] = {k: given[k] for k in ("host", "name", "poll_seconds", "port") if k in given}
+        if "setup_done" in payload:
+            raw["setup_done"] = bool(payload["setup_done"])
         if "tailscale_sso" in payload:
             section = raw.get("auth") if isinstance(raw.get("auth"), dict) else {}
             section["tailscale_sso"] = bool(payload["tailscale_sso"])
@@ -553,12 +558,14 @@ class App:
         config.protect_secrets(cfg)
         config.save(self.config_path, cfg)
         with self.lock:
-            self.cfg = dict(self.cfg, role=cfg["role"], upstream=cfg["upstream"], auth=cfg["auth"])
+            self.cfg = dict(self.cfg, role=cfg["role"], upstream=cfg["upstream"], auth=cfg["auth"],
+                            setup_done=cfg["setup_done"])
             self._apply_upstream(self.cfg)
 
     def machine_view(self):
         """What Setup shows for this machine: its role and the server it watches."""
         view = {"role": self.cfg["role"], "upstream": dict(self.cfg["upstream"]),
+                "setup_done": bool(self.cfg["setup_done"]),
                 "tailscale_sso": bool(self.cfg["auth"].get("tailscale_sso")),
                 "sso_available": self.cfg["auth"]["mode"] in SSO_MODES,
                 "auth_mode": self.cfg["auth"]["mode"]}
@@ -952,6 +959,8 @@ class Handler(BaseHTTPRequestHandler):
                                             "password_login": self.password_mode(),
                                             "token": self.via_token,
                                             "machine_role": app.cfg["role"],
+                                            "setup_done": bool(app.cfg["setup_done"]),
+                                            "setup_url": "/setup" if self.admin else "",
                                             "watching": app.upstream.name if app.upstream else "",
                                             "role": app.sessions_role(user) or ("admin" if self.admin else "")})
             if path == "/api/plugin/printers":
@@ -1019,7 +1028,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.setup_api() and path == "/api/setup/machine":
                 return self.send_json(200, app.machine_view())
             if self.setup_api() and path == "/api/setup/peers":
-                return self.send_json(200, {"peers": tailscale.peers()})
+                state = tailscale.status()
+                return self.send_json(200, {"peers": tailscale.peers() if state.get("state") == "Running" else [],
+                                            "tailscale": state})
             if self.setup_api() and path == "/api/setup/tokens":
                 return self.send_json(200, {"tokens": app.tokens_list()})
             self.send_json(404, {"error": "not found"})
@@ -1078,6 +1089,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, dict(self.app.machine_view(), ok=True))
             if self.setup_api() and path == "/api/setup/test-upstream":
                 return self.test_upstream()
+            if self.setup_api() and path == "/api/setup/find-servers":
+                return self.find_servers()
+            if self.setup_api() and path == "/api/setup/tailscale-up":
+                result = tailscale.bring_up()
+                self.app.audit(user, "tailscale-up", ok=bool(result.get("ok")))
+                return self.send_json(200, result)
             if self.setup_api() and path == "/api/setup/import-old":
                 try:
                     with self.app.lock:
@@ -1417,6 +1434,29 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"ok": False, "error": "Enter the server's Tailscale name first."})
         probe = remote.Upstream(checked["host"], checked.get("name", ""), port=checked.get("port"))
         self.send_json(200, probe.handshake())
+
+    def find_servers(self):
+        """Ask every machine on the tailnet whether it is an OpenPrintDeck server.
+
+        Turns "type the server's name" into "pick the one we found". Each probe is a single GET
+        to /api/me with a short timeout, so a machine that is off or not running OpenPrintDeck
+        costs one refused connection.
+        """
+        state = tailscale.status()
+        if state.get("state") != "Running":
+            return self.send_json(200, {"servers": [], "tailscale": state})
+        peers = [p for p in tailscale.peers() if not p["self"] and p["online"]][:PROBE_PEERS]
+        if not peers:
+            return self.send_json(200, {"servers": [], "tailscale": state, "peers_seen": 0})
+
+        def probe(peer):
+            found = remote.Upstream(peer["host"], peer["name"], timeout=PROBE_TIMEOUT).probe()
+            return dict(found, host=peer["host"], name=peer["name"])
+
+        with ThreadPoolExecutor(max_workers=min(8, len(peers))) as pool:
+            results = list(pool.map(probe, peers))
+        servers = [r for r in results if r.get("ok")]
+        return self.send_json(200, {"servers": servers, "tailscale": state, "peers_seen": len(peers)})
 
     def can_control(self, user):
         """Upload, start, pause, resume, cancel: everyone allowed in, except read-only accounts."""
