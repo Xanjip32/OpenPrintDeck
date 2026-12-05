@@ -18,32 +18,24 @@
 </header>
 <main class="setup">
   <section class="card firstrun" id="firstrun" hidden aria-labelledby="fr-title">
-    <h1 id="fr-title">Set up OpenPrintDeck</h1>
-
-    <div class="fr-step" id="fr-role">
-      <p class="fr-lede">What is this machine?</p>
-      <div class="fr-choices">
-        <button type="button" class="fr-choice" data-pick="server">
-          <span class="fr-choice-title">Server</span>
-          <span class="fr-choice-note">The printers are connected to this machine. You add them next.</span>
-        </button>
-        <button type="button" class="fr-choice" data-pick="client">
-          <span class="fr-choice-title">Client</span>
-          <span class="fr-choice-note">Watch printers on a machine that already runs OpenPrintDeck. Nothing to add here.</span>
-        </button>
-      </div>
-    </div>
-
-    <div class="fr-step" id="fr-client" hidden>
-      <p class="fr-lede">Which machine runs your printers?</p>
-      <div id="fr-ts"></div>
-      <div id="fr-servers" aria-live="polite"></div>
-      <div class="actions">
-        <button type="button" id="fr-back">Back</button>
-        <button type="button" id="fr-scan">Search again</button>
-        <button type="button" class="primary" id="fr-save" disabled>Watch this server</button>
-        <span class="msg" id="fr-msg" role="status"></span>
-      </div>
+    <h1 id="fr-title">Start here</h1>
+    <p class="fr-lede">Two steps, then this card goes away.</p>
+    <ol class="fr-steps">
+      <li>
+        <b>Add your printers</b> <span class="state" id="fr-printers-state"></span>
+        <p class="fr-note">OpenPrintDeck runs on the PC the printers are reachable from.</p>
+        <button type="button" id="fr-find">Find printers on my network</button>
+      </li>
+      <li>
+        <b>Turn on remote access</b> <span class="state" id="fr-remote-state"></span>
+        <p class="fr-note">Opens the dashboard on your phone or another PC through Tailscale,
+          without putting anything on the open internet.</p>
+        <button type="button" id="fr-remote-open">Set up Tailscale</button>
+      </li>
+    </ol>
+    <div class="actions card-footer">
+      <button type="button" class="primary" id="fr-done">Finish setup</button>
+      <span class="msg" id="fr-msg" role="status"></span>
     </div>
   </section>
 
@@ -51,34 +43,6 @@
     <h1>Printer setup</h1>
     <p>Add a printer and save it to check the connection and preview its camera.</p>
   </div>
-  <section class="card machine-card" aria-labelledby="machine-heading">
-    <h2 id="machine-heading">This machine <span class="state" id="role-state"></span></h2>
-    <p>A <b>server</b> runs the printers wired to this machine. A <b>client</b> keeps its own printers
-      and also watches a server on your tailnet, read-only.</p>
-    <div class="segmented" role="group" aria-label="What this machine is">
-      <button type="button" data-role="server" aria-pressed="true">Server</button>
-      <button type="button" data-role="client" aria-pressed="false">Client</button>
-    </div>
-    <p class="field-help" id="role-help"></p>
-    <div class="upstream" id="client-box" hidden>
-      <label class="field">Server to watch <select id="upstream-pick"></select></label>
-      <label class="field" id="upstream-manual-field" hidden>Tailscale name of the server
-        <input id="upstream-manual" placeholder="printer-pc.tailnet.ts.net" spellcheck="false" autocomplete="off">
-      </label>
-      <p class="field-help">Both machines sign in to the same Tailscale account, and the server must have
-        published itself (Remote access, below). No password or token is kept here: the server recognises
-        this machine by its Tailscale account, and its HTTPS certificate proves it is the right machine.</p>
-      <div class="actions">
-        <button type="button" id="upstream-test">Test connection</button>
-        <span class="msg" id="upstream-msg" role="status"></span>
-      </div>
-    </div>
-    <div class="actions card-footer">
-      <button type="button" class="primary" id="role-save">Save</button>
-      <span class="msg" id="role-msg" role="status"></span>
-    </div>
-  </section>
-
   <section class="card printers-card" aria-labelledby="printers-heading">
     <h2 id="printers-heading">Printers <span class="state" id="pr-state"></span></h2>
     <div class="actions add-printer">

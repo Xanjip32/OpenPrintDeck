@@ -19,13 +19,6 @@ ENV_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
 SERIAL_PORT_RE = re.compile(r"^(COM[1-9][0-9]{0,2}|/dev/[A-Za-z0-9_./\-]{1,64})$")
 BAUD_RATES = (9600, 19200, 38400, 57600, 115200, 250000, 500000, 1000000)
 BAMBU_MODES = ("read_only", "control")
-# What this machine is: a "server" runs its own printers, a "client" also watches another
-# OpenPrintDeck server over Tailscale (read-only). See dashboard/remote.py.
-MACHINE_ROLES = ("server", "client")
-# Only a MagicDNS name has an HTTPS certificate `tailscale serve` can present. The local
-# names are for development and the test suite, which run a server on this machine.
-UPSTREAM_LOCAL_HOSTS = ("127.0.0.1", "localhost")
-UPSTREAM_POLL_RANGE = (2, 300)
 # Remote control (start, pause, resume, cancel) and uploads, when the printer entry does not say.
 # Bambu and direct serial start read-only: the brief asks for a non-invasive first connection.
 CONTROL_DEFAULT = {"klipper": True, "octoprint": True, "prusalink": True, "bambu": False, "marlin_serial": False}
@@ -44,9 +37,7 @@ DEFAULTS = {
     "users": [],                    # dashboard accounts for password login (hashes only)
     "api_tokens": [],               # tokens for programs (Orca Slicer plugin): SHA-256 only
     "camera": {},                   # remote_max_fps, snapshot_interval_s, idle_seconds (CAMERA_DEFAULTS)
-    "setup_done": False,            # False until the first run has chosen a role (shows the setup steps)
-    "role": "server",               # "server" or "client" (MACHINE_ROLES)
-    "upstream": {},                 # client mode: the server to watch (host, name, poll_seconds)
+    "setup_done": False,            # False until the first run is finished (shows the setup steps)
 }
 
 NOTIFY_EVENTS = ("started", "complete", "error", "paused", "cancelled", "offline", "reconnected", "warning",
@@ -223,7 +214,7 @@ def _validate(raw):
     cfg["notifications"] = _validate_notifications(cfg.get("notifications"))
     cfg["camera"] = _validate_camera(cfg.get("camera"))
     _validate_auth(cfg)
-    _validate_role(cfg)
+    cfg["setup_done"] = bool(cfg.get("setup_done", False))
     cfg.pop("cloud", None)  # the Cloudflare dashboard was removed in 1.5.0; its old settings are dropped
     return cfg
 
@@ -303,42 +294,6 @@ def _validate_auth(cfg):
     cfg["api_tokens"] = tokens
     if "password" in mode and not users:
         raise ConfigError("auth mode %s needs at least one user: run  py run.py --add-user NAME" % mode)
-
-
-def _validate_role(cfg):
-    """server/client role, and in client mode which OpenPrintDeck server this machine watches."""
-    cfg["setup_done"] = bool(cfg.get("setup_done", False))
-    role = str(cfg.get("role") or "server").strip().lower()
-    if role not in MACHINE_ROLES:
-        raise ConfigError("role must be server or client")
-    cfg["role"] = role
-    raw = cfg.get("upstream") if isinstance(cfg.get("upstream"), dict) else {}
-    host = str(raw.get("host") or "").strip().lower()
-    if "//" in host:                       # a pasted link: keep the host name
-        host = urllib.parse.urlsplit(host).hostname or ""
-    host = host.rstrip(".")
-    upstream = {}
-    if host:
-        if not HOST_RE.match(host):
-            raise ConfigError("upstream.host must be a host name")
-        if not host.endswith(".ts.net") and host not in UPSTREAM_LOCAL_HOSTS:
-            raise ConfigError("upstream.host must be the server's full Tailscale name, "
-                              "like printer-pc.tailnet.ts.net")
-        upstream["host"] = host
-        upstream["name"] = str(raw.get("name") or host.split(".")[0]).strip()[:64]
-        lo, hi = UPSTREAM_POLL_RANGE
-        try:
-            poll = int(raw.get("poll_seconds") or 5)
-        except (TypeError, ValueError):
-            raise ConfigError("upstream.poll_seconds must be a number") from None
-        if not lo <= poll <= hi:
-            raise ConfigError("upstream.poll_seconds must be between %d and %d" % (lo, hi))
-        upstream["poll_seconds"] = poll
-        if host in UPSTREAM_LOCAL_HOSTS:   # development and tests only: plain HTTP on a given port
-            upstream["port"] = _port(raw.get("port") or 8080, "upstream.port")
-    cfg["upstream"] = upstream
-    if role == "client" and not upstream:
-        raise ConfigError("client mode needs the server's Tailscale name (Setup > This machine)")
 
 
 def _validate_notifications(raw):
@@ -471,7 +426,7 @@ def _migrate(raw):
     behaviour they had; newly added printers always carry an explicit mode and are left alone.
     """
     changed = False
-    if "setup_done" not in raw and (raw.get("printers") or raw.get("upstream")):
+    if "setup_done" not in raw and raw.get("printers"):
         raw["setup_done"] = True
         changed = True
     for p in raw.get("printers") or []:

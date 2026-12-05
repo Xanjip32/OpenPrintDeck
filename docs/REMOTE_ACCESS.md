@@ -51,60 +51,19 @@ ports (80, 7125, 8883, 990, 6000) or OpenPrintDeck itself, and never use Tailsca
 |---|---|
 | Internet down | Dashboard on the PC keeps working; remote access and phone notifications stop until it is back. Printers keep printing. |
 | Tailscale down / logged out | Remote access stops. Local dashboard and printers unaffected. |
-| A watched server is off or logged out (client mode) | Its printers show the server's own reason instead of a status, and the client asks less often (up to once a minute). The client's own printers are unaffected. |
 | OpenPrintDeck PC off or app stopped | No dashboard, no notifications, no queue. **Printers keep printing**: OpenPrintDeck never streams G-code to a printer (files are uploaded to the printer first, and Marlin serial is monitor-only). |
 | One printer offline | Only its tile goes offline; the monitor backs off on it (up to 60 s) and keeps polling the others concurrently. A *reconnected* notification comes when it is back. |
 | Printer firmware refuses a command (Bambu authorization) | The refusal is shown; nothing is retried in a loop. |
 
-## Server and client machines
+## One machine runs it
+
+OpenPrintDeck runs on the PC the printers are reachable from, and every other device opens its
+Tailscale link. There is nothing to install on your phone or your laptop: the dashboard they get
+is the real one, with live cameras, Mainsail, the queue and file uploads.
 
 Printers are always reached from the machine on their own network. OpenPrintDeck never puts a
 printer on the tailnet or in the cloud: that would mean exposing printers or building a VPN, which
-this project avoids. What a second machine can do is **watch** the first one.
-
-```
- shop PC (Server)  ──LAN──►  printers          office PC (Client)
-   publishes itself                              its own printers (LAN)
-   with `tailscale serve`  ◄──Tailscale──        + the shop PC's printers, read-only
-```
-
-Set it in **Setup > This machine**:
-
-| Role | What the machine does |
-|---|---|
-| **Server** (default) | Runs the printers wired to it. Publish it to watch it from a phone, a laptop or a client. |
-| **Client** | Keeps its own printers **and** shows a server's printers read-only: status, job, progress and camera picture. No start, pause, cancel or send. |
-
-### How the two machines trust each other
-
-Nothing is stored on the client to prove who it is, and there is no token to copy or rotate.
-
-1. **The connection** can only be made from inside your tailnet (WireGuard). A machine that is not
-   in the tailnet cannot open it at all.
-2. **The client is identified** by `tailscale serve` on the server, which stamps every request with
-   the Tailscale account of the machine that sent it. The client cannot forge that header: it is
-   added by the server's own Tailscale daemon. The server then checks the account against its
-   `allowed_users`. In a one-person setup that list holds your own account, which is what makes
-   "the same account on both machines" work. To let someone else watch, add their account; there is
-   no rule that the accounts must match.
-3. **The server is identified** by its HTTPS certificate for `<machine>.<tailnet>.ts.net`, which
-   only your tailnet can obtain for that name. Certificates are verified against the system trust
-   store, and a certificate error is reported rather than worked around.
-4. **The client can only read.** It sends GET requests only, and a control or upload call for a
-   watched printer is refused on the client as an unknown printer. An allowed account on the
-   server can still do those things from the server's own dashboard.
-
-When the server refuses or cannot be reached, the client shows the server's own words (for example
-that this machine's account is not on its allowed list) so there is something to act on.
-
-Two cases where this does not work, and what to do:
-
-* **The client is a tagged device** (`tailscale up --advertise-tags=...`). A tagged node has no
-  user account, so `tailscale serve` sends no account and the server refuses it when
-  `require_tailscale_identity` is `true` (the default). Sign that machine in as a user, or use an
-  API token from the server's Setup page for programs that need one.
-* **The server asks for a password** (`auth.mode: password` or `tailscale+password`). A client has
-  no password to give, so keep the watched server on Tailscale identity.
+this project avoids.
 
 Never use Tailscale Funnel for any of this. Funnel publishes to the open internet and adds no
 account header, so every check above disappears.

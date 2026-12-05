@@ -25,12 +25,11 @@ import urllib.error
 import urllib.parse
 import uuid
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 
 from . import (__version__, adapters, auth, bambu, bedcheck, cameras, config, discover, klipper, monitor, notify, qr,
-               remote, tailscale, tsinstall)
+               tailscale, tsinstall)
 from .services.job_manager import JobHistory
 from .services.printer_manager import PrinterManager
 from .forward import Forwarder, local_or_tailnet
@@ -85,8 +84,6 @@ TOKEN_USER = "token:"         # identity prefix of requests with an API token (O
 # Tailscale account is already the first of two factors, so letting it stand in for the password
 # as well would quietly turn that mode into single-factor.
 SSO_MODES = ("password",)
-PROBE_PEERS = 32      # how many tailnet machines to ask "are you an OpenPrintDeck server?"
-PROBE_TIMEOUT = 2.5
 PLUGIN_ACTIONS = ("queue", "send", "print")
 AUTO_USER = "auto-start"       # audit log and history name for jobs the queue starts by itself
 AUTO_TICK_S = 5                # how often the auto-start looks at the queue
@@ -166,7 +163,6 @@ class App:
         self.control_limiter = auth.RateLimiter(30, 60)        # 30 printer actions a minute per user
         self.token_failures = auth.RateLimiter(10, 15 * 60)    # wrong API tokens per source
         self.ts_login_limiter = auth.RateLimiter(30, 60)       # Sign in with Tailscale (the page polls)
-        self.upstream = None     # client mode: the server this machine watches (dashboard/remote.py)
         self.monitor = None
         self.notifier = notify.Notifier(self)
         self.bambu_listener = discover.BambuListener()
@@ -337,24 +333,6 @@ class App:
                         self.forwarders.append(fw)
                     except OSError as e:
                         log.error("cannot open port %d for %s: %s", p["ui_port"], p["id"], e)
-            self._apply_upstream(cfg)
-
-    def _apply_upstream(self, cfg):
-        """Start, stop or re-point the watcher for the server this machine is a client of."""
-        wanted = cfg["upstream"] if cfg["role"] == "client" else {}
-        current = self.upstream
-        if current is not None and (current.host, current.port) != (wanted.get("host"), wanted.get("port")):
-            current.stop()
-            self.upstream = current = None
-        if not wanted:
-            return
-        if current is None:
-            self.upstream = remote.Upstream(wanted["host"], wanted.get("name", ""),
-                                            wanted.get("poll_seconds", 5), port=wanted.get("port"))
-            self.upstream.start()
-        else:
-            current.name = wanted.get("name") or current.name
-            current.poll_seconds = wanted.get("poll_seconds", 5)
 
     def _bambu_seen(self, info):
         """A Bambu printer announced itself: fill in a missing serial number and start live status."""
@@ -538,16 +516,11 @@ class App:
         with self.lock:
             self.cfg = dict(self.cfg, notifications=cfg["notifications"])
 
-    def apply_machine(self, payload):
-        """Setup > This machine: the server/client role, which server to watch, Tailscale sign-in."""
+    def apply_setup_state(self, payload):
+        """Whether the setup steps are finished, and whether Tailscale may stand in for a password."""
         if not isinstance(payload, dict):
             raise config.ConfigError("bad request")
         raw = config.read_raw(self.config_path)
-        if "role" in payload:
-            raw["role"] = str(payload.get("role") or "")
-        if "upstream" in payload:
-            given = payload["upstream"] if isinstance(payload["upstream"], dict) else {}
-            raw["upstream"] = {k: given[k] for k in ("host", "name", "poll_seconds", "port") if k in given}
         if "setup_done" in payload:
             raw["setup_done"] = bool(payload["setup_done"])
         if "tailscale_sso" in payload:
@@ -558,20 +531,15 @@ class App:
         config.protect_secrets(cfg)
         config.save(self.config_path, cfg)
         with self.lock:
-            self.cfg = dict(self.cfg, role=cfg["role"], upstream=cfg["upstream"], auth=cfg["auth"],
-                            setup_done=cfg["setup_done"])
-            self._apply_upstream(self.cfg)
+            self.cfg = dict(self.cfg, auth=cfg["auth"], setup_done=cfg["setup_done"])
 
-    def machine_view(self):
-        """What Setup shows for this machine: its role and the server it watches."""
-        view = {"role": self.cfg["role"], "upstream": dict(self.cfg["upstream"]),
-                "setup_done": bool(self.cfg["setup_done"]),
+    def setup_state(self):
+        """What the Setup page needs to know about itself: the steps left, and sign-in options."""
+        return {"setup_done": bool(self.cfg["setup_done"]),
+                "printers": len(self.printers),
                 "tailscale_sso": bool(self.cfg["auth"].get("tailscale_sso")),
                 "sso_available": self.cfg["auth"]["mode"] in SSO_MODES,
                 "auth_mode": self.cfg["auth"]["mode"]}
-        if self.upstream is not None:
-            view["server"] = self.upstream.view()["server"]
-        return view
 
     def apply_setup(self, payload):
         if not isinstance(payload, dict) or not {"printers", "allowed_users"}.intersection(payload):
@@ -958,20 +926,13 @@ class Handler(BaseHTTPRequestHandler):
                                             "can_control": self.can_control(user),
                                             "password_login": self.password_mode(),
                                             "token": self.via_token,
-                                            "machine_role": app.cfg["role"],
                                             "setup_done": bool(app.cfg["setup_done"]),
                                             "setup_url": "/setup" if self.admin else "",
-                                            "watching": app.upstream.name if app.upstream else "",
                                             "role": app.sessions_role(user) or ("admin" if self.admin else "")})
             if path == "/api/plugin/printers":
                 return self.send_plugin_printers()
             if path == "/api/printers":
                 return self.send_json(200, [self.printer_entry(p) for p in app.cfg["printers"]])
-            if path == "/api/remote":
-                return self.send_json(200, app.upstream.view() if app.upstream else
-                                      {"enabled": False, "role": app.cfg["role"]})
-            if len(parts) == 4 and parts[:3] == ["api", "remote", "snap"]:
-                return self.send_remote_snapshot(parts[3])
             if path == "/api/login/options":
                 return self.send_login_options()
             if path == "/api/locations":
@@ -1025,12 +986,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_setup_status()
             if self.setup_api() and path == "/api/setup/config":
                 return self.send_json(200, app.setup_config())
-            if self.setup_api() and path == "/api/setup/machine":
-                return self.send_json(200, app.machine_view())
-            if self.setup_api() and path == "/api/setup/peers":
-                state = tailscale.status()
-                return self.send_json(200, {"peers": tailscale.peers() if state.get("state") == "Running" else [],
-                                            "tailscale": state})
+            if self.setup_api() and path == "/api/setup/state":
+                return self.send_json(200, app.setup_state())
             if self.setup_api() and path == "/api/setup/tokens":
                 return self.send_json(200, {"tokens": app.tokens_list()})
             self.send_json(404, {"error": "not found"})
@@ -1078,19 +1035,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(400, {"ok": False, "error": str(e)})
                 self.app.audit(user, "config-saved", printers=len(self.app.printers))
                 return self.send_json(200, {"ok": True})
-            if self.setup_api() and path == "/api/setup/machine":
+            if self.setup_api() and path == "/api/setup/state":
                 try:
-                    payload = self.read_json()
-                    self.app.apply_machine(payload)
+                    self.app.apply_setup_state(self.read_json())
                 except config.ConfigError as e:
                     return self.send_json(400, {"ok": False, "error": str(e)})
-                self.app.audit(user, "machine-saved", role=self.app.cfg["role"],
-                               upstream=self.app.cfg["upstream"].get("host", ""))
-                return self.send_json(200, dict(self.app.machine_view(), ok=True))
-            if self.setup_api() and path == "/api/setup/test-upstream":
-                return self.test_upstream()
-            if self.setup_api() and path == "/api/setup/find-servers":
-                return self.find_servers()
+                return self.send_json(200, dict(self.app.setup_state(), ok=True))
             if self.setup_api() and path == "/api/setup/tailscale-up":
                 result = tailscale.bring_up()
                 self.app.audit(user, "tailscale-up", ok=bool(result.get("ok")))
@@ -1159,36 +1109,8 @@ class Handler(BaseHTTPRequestHandler):
             entry["manufacturer"] = adapter.manufacturer
         return entry
 
-    def remote_printer(self, pid):
-        """The cached entry for a printer of the server this machine watches, or None."""
-        if not str(pid).startswith(remote.REMOTE_PREFIX) or self.app.upstream is None:
-            return None
-        return next((p for p in self.app.upstream.printers if p["id"] == pid), None)
-
-    def send_remote_snapshot(self, pid):
-        """A camera picture from the watched server, passed through unchanged."""
-        upstream = self.app.upstream
-        if upstream is None:
-            return self.send_json(404, {"error": "this machine does not watch a server"})
-        try:
-            data, ctype = upstream.snapshot(remote.remote_id(pid))
-        except remote.RemoteError as e:
-            return self.send_json(503, {"error": str(e)})
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
     def send_printer_detail(self, pid, what):
         app = self.app
-        entry = self.remote_printer(pid)
-        if entry is not None:
-            if what:
-                return self.send_json(404, {"error": "not available for a printer on another server"})
-            status = app.upstream.status.get(pid) or {"state": None}
-            return self.send_json(200, dict(entry, status=status,
-                                            connection={"online": app.upstream.online}, history=[]))
         p = app.printers.get(pid)
         adapter = app.adapter(pid)
         if p is None or adapter is None:
@@ -1259,8 +1181,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"ok": True, "message": msg})
 
     def send_status(self, pid):
-        if self.remote_printer(pid) is not None:
-            return self.send_json(200, self.app.upstream.status.get(pid) or {"state": None})
         p = self.app.printers.get(pid)
         if p is None:
             return self.send_json(404, {"error": "unknown printer"})
@@ -1420,43 +1340,6 @@ class Handler(BaseHTTPRequestHandler):
             "public_url": "https://%s/" % dns if dns else "",
             "printers": len(self.app.printers),
         })
-
-    def test_upstream(self):
-        """Setup > This machine > Test connection: read the server once and report what it said."""
-        try:
-            payload = self.read_json()
-            given = payload if isinstance(payload, dict) else {}
-            checked = config.validate(dict(config.read_raw(self.app.config_path),
-                                           role="server", upstream=given))["upstream"]
-        except config.ConfigError as e:
-            return self.send_json(400, {"ok": False, "error": str(e)})
-        if not checked:
-            return self.send_json(400, {"ok": False, "error": "Enter the server's Tailscale name first."})
-        probe = remote.Upstream(checked["host"], checked.get("name", ""), port=checked.get("port"))
-        self.send_json(200, probe.handshake())
-
-    def find_servers(self):
-        """Ask every machine on the tailnet whether it is an OpenPrintDeck server.
-
-        Turns "type the server's name" into "pick the one we found". Each probe is a single GET
-        to /api/me with a short timeout, so a machine that is off or not running OpenPrintDeck
-        costs one refused connection.
-        """
-        state = tailscale.status()
-        if state.get("state") != "Running":
-            return self.send_json(200, {"servers": [], "tailscale": state})
-        peers = [p for p in tailscale.peers() if not p["self"] and p["online"]][:PROBE_PEERS]
-        if not peers:
-            return self.send_json(200, {"servers": [], "tailscale": state, "peers_seen": 0})
-
-        def probe(peer):
-            found = remote.Upstream(peer["host"], peer["name"], timeout=PROBE_TIMEOUT).probe()
-            return dict(found, host=peer["host"], name=peer["name"])
-
-        with ThreadPoolExecutor(max_workers=min(8, len(peers))) as pool:
-            results = list(pool.map(probe, peers))
-        servers = [r for r in results if r.get("ok")]
-        return self.send_json(200, {"servers": servers, "tailscale": state, "peers_seen": len(peers)})
 
     def can_control(self, user):
         """Upload, start, pause, resume, cancel: everyone allowed in, except read-only accounts."""
