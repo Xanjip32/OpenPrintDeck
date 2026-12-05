@@ -109,6 +109,25 @@ class ConfigTests(unittest.TestCase):
         self.assertIs(config.validate({})["auth"]["tailscale_sso"], False)
 
 
+class FirstRunConfigTests(unittest.TestCase):
+    def test_a_new_install_has_not_been_set_up(self):
+        self.assertIs(config.validate({})["setup_done"], False)
+
+    def test_an_existing_install_is_not_sent_through_setup_again(self):
+        raw = {"printers": [{"id": "a", "type": "klipper", "host": "10.0.0.5"}]}
+        self.assertTrue(config._migrate(raw))
+        self.assertIs(config.validate(raw)["setup_done"], True)
+
+    def test_a_saved_upstream_also_counts_as_set_up(self):
+        raw = {"upstream": {"host": "a.b.ts.net"}}
+        self.assertTrue(config._migrate(raw))
+        self.assertIs(config.validate(raw)["setup_done"], True)
+
+    def test_an_empty_config_is_not_migrated(self):
+        raw = {}
+        self.assertFalse(config._migrate(raw))
+
+
 class UpstreamTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -179,6 +198,18 @@ class UpstreamTests(unittest.TestCase):
         up.snapshot("~p1")
         after = len([p for p in self.deck.seen if p.startswith("/snap/")])
         self.assertEqual(after - before, 1)
+
+    def test_probe_is_one_call_and_names_the_account(self):
+        before = len([p for p in self.deck.seen if p == "/api/me"])
+        found = self.upstream().probe()
+        self.assertEqual(found, {"ok": True, "account": "alice@example.com", "version": "9.9.9"})
+        self.assertEqual(len([p for p in self.deck.seen if p == "/api/me"]) - before, 1)
+
+    def test_probe_of_a_machine_that_is_not_a_server(self):
+        self.deck.httpd.not_a_deck = True
+        found = self.upstream().probe()
+        self.assertFalse(found["ok"])
+        self.assertIn("not an OpenPrintDeck server", found["error"])
 
     def test_snapshot_of_an_unknown_id(self):
         with self.assertRaises(remote.RemoteError):
@@ -273,6 +304,33 @@ class ServerModeTests(FleetFixture):
         self.assertIsNone(self.app.upstream)
         # The address stays saved, so switching back does not mean typing it again.
         self.assertEqual(self.app.cfg["upstream"]["host"], "shop.tail1234.ts.net")
+
+    def test_first_run_state_is_reported_to_both_pages(self):
+        machine = json.loads(self.request("GET", "/api/setup/machine", admin=True)[1])
+        self.assertIn("setup_done", machine)
+        me = json.loads(self.request("GET", "/api/me", admin=True)[1])
+        self.assertIn("setup_done", me)
+        self.assertEqual(me["setup_url"], "/setup")          # on the machine itself: a real link
+        remote_me = json.loads(self.request("GET", "/api/me")[1])
+        self.assertEqual(remote_me["setup_url"], "")         # from the tailnet: setup stays local
+
+    def test_choosing_a_role_ends_the_first_run(self):
+        resp, data = self.post("/api/setup/machine", {"role": "server", "setup_done": True}, admin=True)
+        self.assertEqual(resp.status, 200, data)
+        self.assertIs(json.loads(data)["setup_done"], True)
+        self.assertIs(self.app.cfg["setup_done"], True)
+
+    def test_find_servers_says_why_it_found_nothing(self):
+        # Tailscale is not installed in the test environment, which is one of the cases the
+        # setup page has to explain instead of showing an empty list.
+        resp, data = self.post("/api/setup/find-servers", {}, admin=True)
+        self.assertEqual(resp.status, 200)
+        result = json.loads(data)
+        self.assertEqual(result["servers"], [])
+        self.assertIn("state", result["tailscale"])
+
+    def test_find_servers_is_local_only(self):
+        self.assertEqual(self.post("/api/setup/find-servers", {})[0].status, 404)
 
     def test_machine_settings_are_local_only(self):
         self.assertEqual(self.post("/api/setup/machine", {"role": "server"})[0].status, 404)
