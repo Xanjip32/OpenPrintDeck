@@ -3,6 +3,11 @@
 $root = Split-Path -Parent $PSScriptRoot
 $pidFile = Join-Path $root 'dashboard.pid'
 
+# End the watchdog first, or it starts the server again right after we stop it.
+Get-CimInstance Win32_Process -Filter "Name='wscript.exe'" |
+    Where-Object { $_.CommandLine -like '*run-hidden.vbs*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
 if (Test-Path $pidFile) {
     $id = [int](Get-Content $pidFile -TotalCount 1)
     Get-CimInstance Win32_Process -Filter "ProcessId=$id" |
